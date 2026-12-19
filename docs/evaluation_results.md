@@ -9,6 +9,13 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | Pipeline ablation | MCC | Training rows | Held-out rows | Overall accuracy | Pending | Queued |
 |---|---:|---:|---:|---:|---:|---:|
 | Rules only | yes | 524 | 165 | 81.82% | 251 | 0 |
+| Rules only | no | 524 | 165 | 81.82% | 251 | 0 |
+| Rules + fuzzy | yes | 524 | 165 | 81.82% | 251 | 0 |
+| Rules + fuzzy | no | 524 | 165 | 81.82% | 251 | 0 |
+| Rules + fuzzy + ML | yes | 524 | 165 | 89.09% | 251 | 0 |
+| Rules + fuzzy + ML | no | 524 | 165 | 89.09% | 251 | 0 |
+| Rules + fuzzy + ML + context/recurrence | yes | 524 | 165 | 89.09% | 251 | 0 |
+| Rules + fuzzy + ML + context/recurrence | no | 524 | 165 | 89.09% | 251 | 0 |
 
 **Rules only · MCC on method results**
 
@@ -21,7 +28,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules only | no | 524 | 165 | 81.82% | 251 | 0 |
 
 **Rules only · MCC off method results**
 
@@ -34,7 +40,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy | yes | 524 | 165 | 81.82% | 251 | 0 |
 
 **Rules + fuzzy · MCC on method results**
 
@@ -47,7 +52,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy | no | 524 | 165 | 81.82% | 251 | 0 |
 
 **Rules + fuzzy · MCC off method results**
 
@@ -60,7 +64,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy + ML | yes | 524 | 165 | 89.09% | 251 | 0 |
 
 **Rules + fuzzy + ML · MCC on method results**
 
@@ -73,7 +76,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy + ML | no | 524 | 165 | 89.09% | 251 | 0 |
 
 **Rules + fuzzy + ML · MCC off method results**
 
@@ -86,7 +88,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy + ML + context/recurrence | yes | 524 | 165 | 89.09% | 251 | 0 |
 
 **Rules + fuzzy + ML + context/recurrence · MCC on method results**
 
@@ -99,7 +100,6 @@ Ablation scores below use the no-feedback arm so each pipeline is measured befor
 | CONTEXT | 0 | Did not fire (0) |
 | RECURRENCE | 0 | Did not fire (0) |
 | LLM-off | 0 | Did not fire (0) |
-| Rules + fuzzy + ML + context/recurrence | no | 524 | 165 | 89.09% | 251 | 0 |
 
 **Rules + fuzzy + ML + context/recurrence · MCC off method results**
 

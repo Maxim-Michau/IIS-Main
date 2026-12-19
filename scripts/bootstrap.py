@@ -1,10 +1,17 @@
 """Prepare the local synthetic demo database and print the app command."""
 
-from expense_config import settings
-from expense_ai.services.app_service import AppService
-from expense_ai.services.pipeline_factory import build_pipeline
-from expense_ai.sources.synthetic import SyntheticBankSource
-from expense_ai.storage.database import create_database
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, "") and str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from expense_config import settings  # noqa: E402
+from expense_ai.services.app_service import AppService  # noqa: E402
+from expense_ai.services.pipeline_factory import build_pipeline  # noqa: E402
+from expense_ai.sources.synthetic import SyntheticBankSource  # noqa: E402
+from expense_ai.storage.database import create_database  # noqa: E402
 
 
 def bootstrap() -> tuple[int, bool]:

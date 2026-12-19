@@ -100,6 +100,10 @@ def render_report(measurements: dict[str, object]) -> str:
                 f"{result['overall_accuracy']:.2%} | "
                 f"{result['pending_backlog']} | {result['queued_backlog']} |"
             )
+    for stage, label in ABLATIONS:
+        for with_mcc in (True, False):
+            key = f"{stage}_{'with_mcc' if with_mcc else 'without_mcc'}"
+            result = ablations[key]
             lines.extend([
                 "",
                 f"**{label} · MCC {'on' if with_mcc else 'off'} method results**",

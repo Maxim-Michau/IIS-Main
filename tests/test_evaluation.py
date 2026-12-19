@@ -18,6 +18,7 @@ from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.sources.synthetic import SyntheticBankSource
+from scripts.evaluate import ABLATIONS, render_report
 
 
 def test_simulated_user_answers_only_matching_question_types() -> None:
@@ -155,3 +156,41 @@ def test_time_holdout_has_no_leakage_and_feedback_drains() -> None:
     assert measured["queued_backlog"] == 0
     assert measured["heldout_rows"] > 0
     assert "RULE" in measured["per_method"]
+
+
+def test_evaluation_report_groups_all_ablation_rows_before_method_details() -> None:
+    """Keep summary comparisons together before the per-method tables."""
+    ablations = {}
+    for stage, label in ABLATIONS:
+        for with_mcc in (True, False):
+            key = f"{stage}_{'with_mcc' if with_mcc else 'without_mcc'}"
+            ablations[key] = {
+                "label": label,
+                "training_rows": 10,
+                "heldout_rows": 5,
+                "overall_accuracy": 0.8,
+                "pending_backlog": 2,
+                "queued_backlog": 1,
+                "per_method": {"RULE": {"transactions": 5, "accuracy": 0.8}},
+            }
+    report = render_report({
+        "generated_on": "2026-01-01",
+        "seed": 7,
+        "date_start": "2025-07-01",
+        "date_end": "2025-12-31",
+        "split_date": "2025-11-01",
+        "ablations": ablations,
+        "feedback_comparison": {
+            "with_feedback": 0.9,
+            "without_feedback": 0.8,
+            "without_feedback_queued_backlog": 1,
+            "without_feedback_pending_backlog": 2,
+            "with_feedback_pending_backlog": 0,
+            "with_feedback_queued_backlog": 0,
+            "answers_applied": 3,
+            "feedback_drained": True,
+        },
+    })
+    summary, method_results = report.split("**Rules only · MCC on method results**")
+    assert summary.count("| Rules") == len(ABLATIONS) * 2
+    assert method_results.count("· MCC") + 1 == len(ABLATIONS) * 2

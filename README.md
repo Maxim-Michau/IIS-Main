@@ -1,98 +1,121 @@
 # Expense AI
 
-Expense AI is an offline-first personal finance assistant prototype for a UK university student. It uses transaction data to suggest spending categories, ask for clarification when needed, and present spending through dashboard, budget and advisor views.
+Expense AI is an offline-first expense tracker prototype for a typical UK student. It uses synthetic bank-style transactions to demonstrate an intelligent interaction loop: categorise confidently, ask when uncertain, learn from corrections, explain decisions, and suggest practical ways to spend less.
 
-## Project status
+## Status and features
 
-- **Implemented:** Streamlit interface with Dashboard, Inbox, Transactions, Advisor, Budgets and Settings views.
-- **Implemented:** local SQLite storage, synthetic transaction generation, CSV source support, transaction categorisation, clarification questions, user corrections, activity history, budgets, charts and evaluation scripts.
-- **Implemented:** rule, learned merchant, fuzzy, context and recurrence categorisation components. The pipeline compares predictions and can lower confidence when strong methods disagree.
-- **Implemented:** optional machine-learning and LLM categoriser components are present in the code. Their availability in code does not mean they were enabled or demonstrated for the submitted version.
-- **Simulated:** generated transactions and MCC fields represent example bank data. The project does not connect to a real bank. Scripted feedback or notifications, where shown, are simulations.
-- **Planned:** Open Banking integration. `OpenBankingSource` is not a working bank connection.
-- **Evaluation limitation:** the documented evaluation uses seeded synthetic transactions. Its 100% category accuracy result is limited to that generated sample; it does not establish accuracy on real financial data.
+- **Working:** Dashboard, Inbox, Transactions, Advisor, Budgets, and Settings pages; local SQLite persistence; synthetic demo-data generation; category rules; confidence-based clarification; merchant-wide learning with undo; budgets and spending insights.
+- **Working:** Rule, learned-merchant, fuzzy, context, recurrence, and optional machine-learning categorisation. The Advisor answers questions and produces deterministic savings recommendations grounded in stored transaction facts.
+- **Optional:** Anthropic-backed categorisation and connection testing. The app works without a key; an enabled LLM sends requests to Anthropic.
+- **Synthetic only:** MCC values, transactions, locations, and scripted feedback are generated examples. This repository does not connect to a real bank or provide Open Banking access. `OpenBankingSource` is deliberately unimplemented.
+- **Local storage:** SQLite is the default. The database and optional model file are stored locally; `.env` is ignored by Git.
 
-## Technology stack
+## Quick start
 
-- **Python 3.11 or newer** for application and evaluation logic.
-- **Streamlit** for the interactive web interface.
-- **SQLite and SQLAlchemy** for local transaction, question, budget and activity storage.
-- **scikit-learn** for the optional machine-learning categoriser.
-- **Anthropic API** for the optional LLM categoriser. REQUIRES YOU TO PROVIDE YOUR OWN API KEY.
-- **pytest** for automated checks.
-
-## Run or inspect the project
+Python 3.11 or newer is required. From the repository root:
 
 ### Windows PowerShell
 
 ```powershell
-py -m venv .venv
+py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 python scripts/bootstrap.py
-python -m pytest -v
 streamlit run src/expense_ai/ui/app.py
 ```
 
 ### macOS or Linux
 
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pip install -e .
+python -m pip install -e ".[dev]"
 python scripts/bootstrap.py
-python -m pytest -v
 streamlit run src/expense_ai/ui/app.py
 ```
 
-The app also has a button to generate demo transactions if its database is empty. To reproduce the documented evaluation, run:
+Bootstrap creates the database, adds synthetic transactions only when it is empty, trains the model when enough labelled data is available, and prints the Streamlit command. An empty database can also be populated from the app's welcome screen.
 
-```bash
-python scripts/evaluate.py
+Run the test suite with `python -m pytest -v`. Rebuild the measured evaluation report with `python -m scripts.evaluate`; its output is written to [`docs/evaluation_results.md`](docs/evaluation_results.md).
+
+## Configuration
+
+Copy `.env.example` to `.env` if you need to change local settings. Never commit `.env` or paste an API key into screenshots or logs.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `EXPENSE_AI_DATABASE_URL` | Project-local `data/expense_ai.db` | Optional SQLAlchemy database URL; set a separate URL for tests or another local database. |
+| `USE_LLM` | `false` | Enables the optional LLM categoriser when a key is configured. |
+| `ANTHROPIC_API_KEY` | unset | Optional Anthropic credential; the UI keeps LLM controls disabled when absent. |
+| `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Model name used by optional Anthropic requests. |
+| `EXPENSE_AI_DEBUG_TIMINGS` | `false` | Logs page render times to the rotating `logs/app.log` when enabled. |
+
+Confidence thresholds, question caps, and other application tunables are in `expense_config/settings.py`.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    Demo[SyntheticBankSource] --> Service[AppService]
+    UI[Streamlit pages] --> Service
+    Service --> Pipeline[Categorisation pipeline]
+    Pipeline --> Methods[Rules · learned · fuzzy · ML · context · recurrence]
+    Service --> DB[(Local SQLite)]
+    Service --> Advisor[Offline Advisor and insights]
+    Pipeline -. optional, configured key .-> LLM[Anthropic API]
 ```
 
-See [`docs/evaluation_results.md`](docs/evaluation_results.md) for the evaluation setup, results and limitations. Main configuration is in `expense_config/settings.py`; default category rules are in `expense_config/default_rules.json`.
+## Repository layout
 
-### Optional LLM setup
+```text
+expense_config/               Shared settings and default merchant rules
+scripts/                      Bootstrap, evaluation, and user simulation
+src/expense_ai/
+  ai/                          Categorisation, clarification, feedback, Advisor
+  insights/                    Budget and spending insight calculations
+  models/                      Transactions, categories, questions, budgets
+  services/                    Application service and pipeline factory
+  sources/                     Synthetic, CSV, and unimplemented Open Banking sources
+  storage/                     SQLAlchemy database and repository
+  ui/                          Streamlit app, pages, views, theme, components
+tests/                         Unit, service, and Streamlit AppTest coverage
+docs/                          Evaluation evidence and screenshot instructions
+```
 
-LLM categorisation is optional and off by default. If you choose to try it, create a local `.env` file based on `.env.example`, set `USE_LLM=true`, and provide your own `ANTHROPIC_API_KEY`as mentioned previously.
+## Evaluation summary
 
-## Development record
+The regenerated [`evaluation_results.md`](docs/evaluation_results.md) uses seed `7`, transaction dates `2026-07-01`–`2026-12-19`, 524 training rows, and 165 time-held-out rows. On this synthetic holdout, Rules only scored **81.82%**, Rules + fuzzy **81.82%**, Rules + fuzzy + ML **89.09%**, and adding context/recurrence remained **89.09%**. The aggregate MCC-on and MCC-off results happened to match for each ablation; a crafted regression test verifies that removing MCC can change a prediction.
 
-- 5fa36bf Initial commit
-- 5223ed6 Initial plan
-- 04b3887 Skeleton: config, models, SQLite database, repository and tests
-- e5de02c Bank sources: BankSource base class, synthetic, CSV and a deliberately unimplemented Open Banking source
-- 88bcee1 Rule categoriser, cascade pipeline and ingestion service
-- 995f56b Bulk stage: ML and LLM categorisers, clarification, feedback, insights, advisor, Streamlit pages, evaluation scripts
-- 82fbb09 Import fix: pyproject.toml, pytest.ini, missing **\_\_init\_\_**.py files
-- 1f353d2 Pages became routed views and sidebar navigation; pipeline factory; empty-database "generate" button
-- 1971e69 Question types, feedback learner, deeper insights
-- e46b2df First measured evaluation and simulation
-- 569bda2 Ingestion now runs the real AI flow, and the generator no longer supplies categories
-- 12d1cc4 ML trained from feedback, not ground truth; pipeline_factory.py
-- 7683f7a Advisor with category synonyms, month filters and chat
-- afea3bf Budgets and insight actions saved to the database
-- aa2815c Working settings (live thresholds, fresh simulation) and inbox controls
-- e9c424c Threshold-matrix evaluation
-- 13e4a5e ML retrains after a persisted model loads
-- 0a5f1cc Type-aware answers: location, recurring and note no longer overwrite the category. Learned rules are now loaded by the rule categoriser
-- be4d21f Fuzzy, context (with simulated MCC) and recurrence categorisers; method-disagreement logic
-- 89fbebd Inbox grouped by merchant with full context, custom category and location input, activity log
-- 04f95bd Advisor chart grouping fix
-- a4f1b35 Recurring budgets (default month), shared month selector, overspend display
-- e8c4bd5 Synthetic data window ends at the configured date (default today)
-- 4d56733 Type-aware evaluation with a daily cap
+In the full-cascade feedback simulation, held-out accuracy was **100.00%** versus **89.09%** without feedback. The feedback arm applied 157 answers and drained its pending and queued questions; the no-feedback arm ended with 251 pending and 0 queued. These are measurements of generated data, not evidence of performance on real bank transactions. Per-method counts and the complete setup are in the evaluation report.
 
-The full repository history is available from the [GitHub commits page](https://github.com/Maxim-Michau/IIS-Main/commits/main/). 
+## Limitations and verification
 
-## Checks and author testing
+- Synthetic data only; no real-bank connectivity or Open Banking integration.
+- Advisor answers are deterministic and offline-first. Optional LLM use requires network access and a user-provided Anthropic key.
+- Evaluation is based on one seeded synthetic sample and must not be interpreted as real-world accuracy.
+- Windows execution in CI is configured but was not manually run in this development environment.
+- A manual visual review in a real browser was not completed for this pass.
+- Host-integrated advisory and secret-scanning tools were unavailable; local dependency and credential-pattern checks were run.
 
-I have ran `python -m pytest -v` and the current project has passed all tests.  
-I have ran `python scripts/evaluate.py` and it has cprrectly generated the documented evaluation results.
+## Screenshots and personal checks
 
-## AI assistance
+Screenshot filenames and capture instructions are listed in [`scripts/capture_screenshots.md`](scripts/capture_screenshots.md). The screenshots are intentionally not fabricated or included.
 
-Claude and GitHub Copilot assisted with the project. It's generated code was reviewed and modified where needed.
+**Personal checks and changes:** [This paragraph is reserved for the human author.]
+
+## AI assistance and staged evidence
+
+GitHub Copilot assisted with implementation and documentation; generated changes were checked against the tests and repository behavior. The final suite recorded **99 passed, 220 warnings in 29.33s**; Stage 6's pre-documentation run recorded **98 passed, 220 warnings in 13.36s**.
+
+| Stage | Commit | Recorded test result |
+|---|---|---|
+| 0 · Repository hygiene | `aa015b0` | 66 passed in 4.36s |
+| 1 · Functional correctness | `1bd6248` | 81 passed, 89 warnings in 6.19s |
+| 2 · Design system | `206a5f1` | 84 passed, 89 warnings in 6.06s |
+| 3 · Navigation and first run | `7f1bd10` | 84 passed, 206 warnings in 5.64s |
+| 4 · Page workflows | `a1825c2` | 93 passed, 220 warnings in 7.36s |
+| 5 · Interaction quality | `40e5b1c` | 94 passed, 220 warnings in 9.77s |
+| 6 · Quality gates and CI | `58373ab` | 98 passed, 220 warnings in 13.36s |
+| 7 · Documentation and evidence | This revision | 99 passed, 220 warnings in 29.33s |
+
+Word count: 977 (whitespace-delimited, excluding this line).
