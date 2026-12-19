@@ -3,7 +3,7 @@
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.models.transaction import Prediction, Transaction
-from config.settings import (
+from expense_config.settings import (
     ASK_THRESHOLD,
     CONFLICT_CONFIDENCE_CAP,
     STRONG_METHOD_THRESHOLD,

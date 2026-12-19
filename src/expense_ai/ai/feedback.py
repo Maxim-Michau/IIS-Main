@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import feedback_table, merchant_rules_table
-from config.settings import RULE_PROMOTION_CONFIRMATIONS, ML_RETRAIN_FEEDBACK_COUNT
+from expense_config.settings import RULE_PROMOTION_CONFIRMATIONS, ML_RETRAIN_FEEDBACK_COUNT
 
 
 class FeedbackLearner:

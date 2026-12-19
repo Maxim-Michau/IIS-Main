@@ -17,7 +17,7 @@ class RuleCategoriser(Categoriser):
     def __init__(self, rules_path: str | Path | None = None,
                  engine: Engine | None = None) -> None:
         """Load default rules and optionally connect to learned merchant rules."""
-        path = rules_path or Path(__file__).resolve().parents[4] / "config" / "default_rules.json"
+        path = rules_path or Path(__file__).resolve().parents[4] / "expense_config" / "default_rules.json"
         self.rules = json.loads(Path(path).read_text())
         self.engine = engine
         self._learned_rules_cache: list[tuple[str, str, int]] | None = None

@@ -14,7 +14,7 @@ from sklearn.pipeline import FeatureUnion
 from sklearn.calibration import CalibratedClassifierCV
 from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.ai.categorisers.base import Categoriser
-from config.settings import MODEL_PATH
+from expense_config.settings import MODEL_PATH
 
 warnings.filterwarnings(
     "ignore",

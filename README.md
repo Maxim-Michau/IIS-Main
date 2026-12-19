@@ -30,7 +30,7 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip install -e .
-python scripts/generate_data.py
+python scripts/bootstrap.py
 python -m pytest -v
 streamlit run src/expense_ai/ui/app.py
 ```
@@ -42,7 +42,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m pip install -e .
-python scripts/generate_data.py
+python scripts/bootstrap.py
 python -m pytest -v
 streamlit run src/expense_ai/ui/app.py
 ```
@@ -53,7 +53,7 @@ The app also has a button to generate demo transactions if its database is empty
 python scripts/evaluate.py
 ```
 
-See [`docs/evaluation_results.md`](docs/evaluation_results.md) for the evaluation setup, results and limitations. Main configuration is in `config/settings.py`; default category rules are in `config/default_rules.json`.
+See [`docs/evaluation_results.md`](docs/evaluation_results.md) for the evaluation setup, results and limitations. Main configuration is in `expense_config/settings.py`; default category rules are in `expense_config/default_rules.json`.
 
 ### Optional LLM setup
 

@@ -10,7 +10,7 @@ import streamlit as st
 def render(service: object) -> None:
     """Render settings and reset/simulation controls."""
     st.header("Settings")
-    from config import settings
+    from expense_config import settings
 
     llm_ready = settings.USE_LLM and bool(os.getenv("ANTHROPIC_API_KEY"))
     st.toggle(

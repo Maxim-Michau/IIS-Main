@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.storage.database import transactions_table
-from config.settings import (
+from expense_config.settings import (
     RECURRENCE_AMOUNT_TOLERANCE,
     RECURRENCE_GAP_TOLERANCE_DAYS,
     RECURRENCE_MIN_REGULARITY,

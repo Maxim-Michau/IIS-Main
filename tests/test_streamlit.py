@@ -8,7 +8,7 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from config import settings
+from expense_config import settings
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService

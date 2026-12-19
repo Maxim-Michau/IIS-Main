@@ -8,7 +8,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import insights_table
-from config.settings import TAKEAWAY_ORDERS_REDUCED_PER_WEEK, WEEKS_PER_MONTH_ESTIMATE
+from expense_config.settings import TAKEAWAY_ORDERS_REDUCED_PER_WEEK, WEEKS_PER_MONTH_ESTIMATE
 
 
 def monthly_category_spending(

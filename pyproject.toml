@@ -10,11 +10,11 @@ requires-python = ">=3.11"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-package-dir = {"" = "src", "config" = "config"}
+package-dir = {"" = "src", "expense_config" = "expense_config"}
 
 [tool.setuptools.packages.find]
 where = ["src", "."]
-include = ["expense_ai*", "config*"]
+include = ["expense_ai*", "expense_config*"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

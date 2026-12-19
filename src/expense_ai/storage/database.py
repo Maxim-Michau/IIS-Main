@@ -6,7 +6,7 @@ from pathlib import Path
 from sqlalchemy import (Boolean, Column, Float, Integer, MetaData, String, Table,
                         DateTime, Text, create_engine, inspect)
 from sqlalchemy.engine import make_url
-from config.settings import DATABASE_URL
+from expense_config.settings import DATABASE_URL
 
 
 logger = logging.getLogger(__name__)

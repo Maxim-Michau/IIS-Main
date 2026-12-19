@@ -187,7 +187,7 @@ class AppService:
 
     def reset_demo_data(self) -> None:
         """Clear every application table and remove the persisted ML model."""
-        from config.settings import MODEL_PATH
+        from expense_config.settings import MODEL_PATH
         from expense_ai.storage.database import metadata
 
         with Session(self.repository.engine) as session:

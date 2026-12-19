@@ -7,3 +7,12 @@ data/*.db
 data/*.sqlite
 data/*.csv
 *.joblib
+*.egg-info/
+build/
+dist/
+.streamlit/secrets.toml
+data/*.joblib
+.DS_Store
+.vscode/*
+!.vscode/settings.json
+logs/

@@ -2,7 +2,7 @@
 
 import os
 
-from config import settings
+from expense_config import settings
 from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.ai.categorisers.ml import MLCategoriser
 from expense_ai.ai.categorisers.rule import RuleCategoriser

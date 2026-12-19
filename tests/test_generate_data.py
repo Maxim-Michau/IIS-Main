@@ -31,7 +31,7 @@ def test_generator_refuses_duplicates_and_reset_replaces_data(
         ],
     )
     model_path = tmp_path / "categoriser.joblib"
-    monkeypatch.setattr("config.settings.MODEL_PATH", model_path)
+    monkeypatch.setattr("expense_config.settings.MODEL_PATH", model_path)
 
     assert generate_data.generate_data() == 1
     with pytest.raises(ValueError, match="pass --reset"):

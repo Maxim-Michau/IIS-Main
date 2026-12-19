@@ -2,7 +2,7 @@
 
 import streamlit as st
 
-from config import settings
+from expense_config import settings
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
 from expense_ai.storage.database import create_database
