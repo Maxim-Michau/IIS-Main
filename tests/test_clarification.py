@@ -80,6 +80,34 @@ def test_daily_question_cap(engine) -> None:
         ).scalar_one() == 1
 
 
+def test_snoozed_question_returns_to_inbox_after_24_hours(engine) -> None:
+    """A skipped pending question stays hidden until its snooze expires."""
+    current_time = [datetime(2026, 11, 25, 12)]
+    service = AppService(
+        engine,
+        CategorisationPipeline([]),
+        clock=lambda: current_time[0],
+    )
+    transaction = service.repository.add(Transaction(
+        None, current_time[0], 10.0, "UNKNOWN", "Unknown", "Birmingham",
+        category="Other", confidence_score=0.4,
+    ))
+    service.clarification._create_question(
+        transaction, "CATEGORY", "What category?", ["Groceries"],
+    )
+    service.clarification.release_questions()
+    question_id = service.get_pending_questions()[0]["id"]
+
+    assert service.snooze_question(int(question_id))
+    assert service.get_pending_questions() == []
+    current_time[0] += timedelta(hours=23)
+    assert service.clarification.release_questions() == 0
+    assert service.get_pending_questions() == []
+    current_time[0] += timedelta(hours=1)
+    assert service.clarification.release_questions() == 1
+    assert len(service.get_pending_questions()) == 1
+
+
 def test_no_duplicate_and_recurring_question(engine) -> None:
     """Repeated question types are deduplicated and recurring payments are detectable."""
     clarification = ClarificationEngine(engine)

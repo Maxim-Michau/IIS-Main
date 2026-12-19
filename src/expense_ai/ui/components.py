@@ -77,11 +77,17 @@ def page_header(title: str, subtitle: str = "", icon: str | None = None) -> None
 
 
 def metric_card(
-    label: str, value: str, delta: str | None = None, help: str | None = None
+    label: str,
+    value: str,
+    delta: str | None = None,
+    help: str | None = None,
+    delta_color: str = "normal",
 ) -> None:
     """Render one bordered KPI tile with an optional delta and explanation."""
     with st.container(border=True):
-        st.metric(label, value, delta=delta, help=help)
+        st.metric(
+            label, value, delta=delta, delta_color=delta_color, help=help
+        )
 
 
 def badge(text: str, kind: str = "neutral") -> None:
@@ -181,7 +187,23 @@ def confirm_dialog(
 
 def format_gbp(value: float) -> str:
     """Format a monetary value consistently as UK pounds."""
-    return f"£{float(value):,.2f}"
+    amount = float(value)
+    return f"-£{abs(amount):,.2f}" if amount < 0 else f"£{amount:,.2f}"
+
+
+def status_progress(value: float, label: str, kind: str) -> None:
+    """Render a colour-coded progress bar with an accessible text status."""
+    bounded = min(1.0, max(0.0, float(value)))
+    color = PALETTE.get(kind, PALETTE["neutral"])
+    safe_label = html.escape(label, quote=True)
+    st.markdown(
+        f'<div role="progressbar" aria-label="{safe_label}" '
+        f'aria-valuenow="{bounded:.2f}" aria-valuemin="0" aria-valuemax="1" '
+        f'style="height:10px;background:#E2E8F0;border-radius:999px;overflow:hidden">'
+        f'<div style="width:{bounded:.0%};height:100%;background:{color}"></div>'
+        f"</div><small>{safe_label}</small>",
+        unsafe_allow_html=True,
+    )
 
 
 def format_date(value: datetime | date | None) -> str:

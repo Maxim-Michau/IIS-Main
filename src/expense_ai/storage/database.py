@@ -42,6 +42,7 @@ questions_table = Table(
     Column("created_at", DateTime),
     Column("answered_at", DateTime),
     Column("surfaced_at", DateTime),
+    Column("snoozed_until", DateTime),
 )
 feedback_table = Table(
     "feedback", metadata,
@@ -141,6 +142,10 @@ def create_database(database_url: str = DATABASE_URL) -> object:
             if "surfaced_at" not in question_columns:
                 connection.exec_driver_sql(
                     "ALTER TABLE questions ADD COLUMN surfaced_at DATETIME"
+                )
+            if "snoozed_until" not in question_columns:
+                connection.exec_driver_sql(
+                    "ALTER TABLE questions ADD COLUMN snoozed_until DATETIME"
                 )
             activity_columns = {
                 row[1] for row in connection.exec_driver_sql(

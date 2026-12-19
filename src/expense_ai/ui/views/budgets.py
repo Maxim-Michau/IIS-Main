@@ -1,148 +1,289 @@
 """Budgets and persisted spending insights."""
 
+import calendar
+from datetime import datetime
+
 import streamlit as st
 
-from expense_ai.insights.insight_engine import InsightEngine
+from expense_ai.insights.insight_engine import (
+    InsightEngine,
+    monthly_category_spending,
+)
+from expense_ai.models.categories import DEFAULT_CATEGORIES
 from expense_ai.models.transaction import Transaction
-from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.components import (
+    SAFE_CALL_FAILED,
+    format_gbp,
+    safe_call,
+    status_progress,
+)
 from expense_ai.ui.flash import flash
-
-
-DEFAULT_CATEGORIES = [
-    "Groceries", "Eating Out", "Takeaways", "Transport", "Rent & Bills",
-    "Subscriptions", "Shopping", "Entertainment", "Education",
-    "Health & Fitness", "Travel", "Other",
-]
+from expense_ai.ui.month_selector import (
+    current_month_is_partial,
+    select_data_month,
+)
+from expense_config.settings import (
+    BUDGET_DEFAULT_LIMIT,
+    BUDGET_MAX_LIMIT,
+    BUDGET_WARNING_THRESHOLD,
+)
 
 
 def render(service: object) -> None:
-    """Configure budgets and render persisted insight cards."""
-    st.header("Budgets")
+    """Configure recurring or month-specific budgets and review insights."""
+    st.title(":material/savings: Budgets")
     transactions = safe_call("Loading transactions", service.get_transactions) or []
-    from expense_ai.ui.month_selector import (
-        current_month_is_partial, render_budget_progress, select_data_month,
-    )
-
     now = service.clock()
     month = select_data_month(transactions, "Month to view")
     if month == now.strftime("%Y-%m") and current_month_is_partial(now):
-        st.caption(f"{now:%B %Y} is partial.")
+        st.caption(f"{now:%B %Y} is a partial month.")
     categories = sorted(
         set(DEFAULT_CATEGORIES) | {item.category for item in transactions}
     )
-    st.subheader("Add or update a budget")
+    category = st.selectbox("Category", categories, key="budget_category")
+    number_key, slider_key = "new-budget-number", "new-budget-slider"
+    st.session_state.setdefault(number_key, BUDGET_DEFAULT_LIMIT)
+    st.session_state.setdefault(slider_key, BUDGET_DEFAULT_LIMIT)
+    limit = st.number_input(
+        "Monthly budget",
+        min_value=0.0,
+        max_value=BUDGET_MAX_LIMIT,
+        step=5.0,
+        format="%.2f",
+        key=number_key,
+        on_change=_sync_budget_limit,
+        args=(number_key, slider_key),
+        help="The maximum amount you plan to spend in this category.",
+    )
+    st.slider(
+        "Quick budget selection",
+        min_value=0.0,
+        max_value=BUDGET_MAX_LIMIT,
+        step=5.0,
+        format="£%.2f",
+        key=slider_key,
+        on_change=_sync_budget_limit,
+        args=(slider_key, number_key),
+        help=f"Choose a monthly limit from £0 to {format_gbp(BUDGET_MAX_LIMIT)}.",
+    )
     with st.form("add-budget-form"):
-        category = st.selectbox("Category", categories, key="budget_category")
-        limit = st.number_input(
-            "Monthly budget (GBP)", min_value=0.0, value=100.0
+        every_month = st.checkbox(
+            "Apply to every month",
+            help="Recurring budgets apply automatically unless a month-specific budget overrides them.",
         )
-        period_options = ["Every month"]
-        if month != "default":
-            period_options.append("Specific month")
-        period = st.radio("Budget applies", period_options, horizontal=True)
-        submitted = st.form_submit_button("Save budget")
+        submitted = st.form_submit_button("Save budget", type="primary")
     if submitted:
-        budget_month = "default" if period == "Every month" else month
-        if safe_call(
-            "Saving the budget", service.save_budget, category, float(limit),
-            budget_month,
-        ) is SAFE_CALL_FAILED:
+        budget_month = "default" if every_month else month
+        with st.spinner("Saving this budget…"):
+            result = safe_call(
+                "Saving the budget",
+                service.save_budget,
+                category,
+                float(limit),
+                budget_month,
+            )
+        if result is SAFE_CALL_FAILED:
             return
         applied = "every month" if budget_month == "default" else budget_month
-        flash(f"Saved £{limit:.2f} for {category} ({applied}).")
+        flash(f"Saved {format_gbp(limit)} for {category} ({applied}).")
         st.rerun()
 
-    render_budget_progress(
+    budgets = safe_call("Loading budgets", service.get_budgets, month) or {}
+    _render_budget_cards(service, transactions, budgets, month, now)
+    safe_call(
+        "Calculating spending insights",
+        _render_insights,
+        service,
         transactions,
-        safe_call("Loading budgets", service.get_budgets, month) or {},
         month,
     )
-    _render_saved_budgets(service)
-    _render_insights(service, transactions, month)
 
 
-def _render_saved_budgets(service: object) -> None:
-    """List stored budget rows with edit and delete controls."""
-    records = safe_call("Loading saved budgets", service.get_budget_records) or []
-    st.subheader("Saved budgets")
-    if not records:
-        st.info("No saved budgets yet.")
+def _sync_budget_limit(source: str, target: str) -> None:
+    """Keep number and slider controls aligned within the shared range."""
+    st.session_state[target] = min(
+        BUDGET_MAX_LIMIT, max(0.0, float(st.session_state[source]))
+    )
+    st.session_state[source] = st.session_state[target]
+
+
+def _render_budget_cards(
+    service: object,
+    transactions: list[Transaction],
+    budgets: dict[str, float],
+    month: str,
+    now: datetime,
+) -> None:
+    """Render two-column budget summaries and edit/delete actions."""
+    st.subheader(f"Budget health · {month}")
+    if not budgets:
+        st.info("No budget is configured for this month.")
         return
-    selected_id = st.selectbox(
-        "Budget to edit",
-        [int(row["id"]) for row in records],
-        format_func=lambda budget_id: next(
-            f"{row['category']} · {row['month']} · GBP {row['monthly_limit']:.2f}"
-            for row in records if row["id"] == budget_id
-        ),
-        key="edit-budget-id",
-    )
-    selected = next(row for row in records if row["id"] == selected_id)
-    updated_limit = st.number_input(
-        "Updated monthly limit (GBP)",
-        min_value=0.0,
-        value=float(selected["monthly_limit"]),
-        key=f"edit-budget-limit-{selected_id}",
-    )
-    edit_column, delete_column = st.columns(2)
-    if edit_column.button("Save changes", key=f"edit-budget-{selected_id}"):
-        if safe_call(
-            "Updating the budget", service.update_budget,
-            selected_id, float(updated_limit),
-        ) is SAFE_CALL_FAILED:
-            return
-        flash(
-            f"Updated {selected['category']} budget to £{updated_limit:.2f}."
+    monthly = monthly_category_spending(transactions, month)
+    columns = st.columns(2)
+    records = safe_call("Loading saved budgets", service.get_budget_records) or []
+    ids_by_key = {
+        (str(row["category"]), str(row["month"])): int(row["id"])
+        for row in records
+    }
+    for index, (category, limit) in enumerate(sorted(budgets.items())):
+        spent = monthly.get(category, 0.0)
+        ratio = spent / limit if limit > 0 else (2.0 if spent else 0.0)
+        remaining = limit - spent
+        status = (
+            "Over budget" if ratio > 1
+            else "On track" if ratio < BUDGET_WARNING_THRESHOLD
+            else "Nearly at limit"
         )
-        st.rerun()
-    if delete_column.button("Delete budget", key=f"delete-budget-{selected_id}"):
-        if not safe_call("Deleting the budget", service.delete_budget, selected_id):
+        with columns[index % 2].container(border=True):
+            st.subheader(category)
+            st.write(f"{format_gbp(spent)} of {format_gbp(limit)}")
+            kind = (
+                "danger" if ratio > 1
+                else "warning" if ratio >= BUDGET_WARNING_THRESHOLD
+                else "success"
+            )
+            status_progress(
+                min(1.0, ratio),
+                f"{'🔴' if ratio > 1 else '🟠' if ratio >= BUDGET_WARNING_THRESHOLD else '🟢'} {status}",
+                kind,
+            )
+            st.caption(
+                f"{format_gbp(abs(remaining))} "
+                f"{'over' if remaining < 0 else 'remaining'}"
+            )
+            view_month = (
+                month if month != "default" else now.strftime("%Y-%m")
+            )
+            view_year, month_number = (int(value) for value in view_month.split("-"))
+            days_in_month = calendar.monthrange(view_year, month_number)[1]
+            elapsed = (
+                max(1, int(now.day))
+                if view_month == now.strftime("%Y-%m")
+                else days_in_month
+            )
+            projected = spent / elapsed * days_in_month
+            st.caption(
+                f"Estimated month-end spend: {format_gbp(projected)} "
+                "(based on the current daily average)"
+            )
+            budget_id = ids_by_key.get((category, month)) or ids_by_key.get(
+                (category, "default")
+            )
+            if budget_id is not None:
+                edit_col, delete_col = st.columns(2)
+                if edit_col.button("Edit", key=f"edit-budget-{budget_id}"):
+                    _edit_budget_dialog(service, budget_id, category, limit)
+                if delete_col.button("Delete", key=f"delete-budget-{budget_id}"):
+                    _delete_budget_dialog(service, budget_id, category, month)
+
+
+def _edit_budget_dialog(
+    service: object,
+    budget_id: int,
+    category: str,
+    current_limit: float,
+) -> None:
+    """Edit a saved budget in a modal dialog."""
+    @st.dialog(f"Edit {category} budget")
+    def dialog() -> None:
+        new_limit = st.number_input(
+            "Monthly limit",
+            min_value=0.0,
+            value=float(current_limit),
+            step=5.0,
+            format="%.2f",
+            key=f"edit-budget-value-{budget_id}",
+        )
+        if st.button("Save changes", type="primary"):
+            with st.spinner("Updating the budget…"):
+                result = safe_call(
+                    "Updating the budget",
+                    service.update_budget,
+                    budget_id,
+                    float(new_limit),
+                )
+            if result is not SAFE_CALL_FAILED:
+                flash(f"Updated {category} to {format_gbp(new_limit)}.")
+                st.rerun()
+    dialog()
+
+
+def _delete_budget_dialog(
+    service: object,
+    budget_id: int,
+    category: str,
+    month: str,
+) -> None:
+    """Require confirmation before removing a persisted budget."""
+    @st.dialog(f"Delete {category} budget?")
+    def dialog() -> None:
+        st.write(
+            f"This removes the {category} budget for {month}. "
+            "It will not delete your transactions."
+        )
+        cancel, confirm = st.columns(2)
+        if cancel.button("Cancel"):
             return
-        flash(f"Deleted {selected['category']} budget for {selected['month']}.")
-        st.rerun()
+        if confirm.button("Delete budget", type="primary"):
+            with st.spinner("Deleting the budget…"):
+                result = safe_call(
+                    "Deleting the budget", service.delete_budget, budget_id
+                )
+            if result:
+                flash(f"Deleted the {category} budget.", "info")
+                st.rerun()
+    dialog()
 
 
 def _render_insights(
     service: object, transactions: list[Transaction], month: str
 ) -> None:
-    """Persist generated insights once and render only pending cards."""
+    """Generate unique data-backed suggestions with reversible decisions."""
     budgets = safe_call("Loading budgets", service.get_budgets, month) or {}
     engine = InsightEngine(
-        budgets, service.repository.engine,
+        budgets,
+        service.repository.engine,
         now=service.clock(),
     )
     for title, explanation, saving in _generated_insights(engine, transactions):
         engine.store_actions(title, explanation, saving)
-
-    st.subheader("Insights")
-    for insight in safe_call(
-        "Loading insights", service.get_pending_insights
-    ) or []:
+    st.subheader("Spending insights")
+    pending = safe_call(
+        "Loading spending insights", service.get_pending_insights
+    ) or []
+    if not pending:
+        st.info("No new insights to review.")
+    for insight in pending:
         with st.container(border=True):
             st.subheader(str(insight["title"]))
-            st.caption(f"Status: {insight['status']}")
             st.write(str(insight["explanation"]))
             saving = float(insight["estimated_monthly_saving"])
             if saving > 0:
-                st.metric("Estimated monthly saving", f"£{saving:.2f}")
-            accept_column, dismiss_column = st.columns(2)
-            if accept_column.button("Accept", key=f"accept-insight-{insight['id']}"):
-                if safe_call(
-                    "Accepting the insight", engine.set_action_status,
-                    int(insight["id"]), "ACCEPTED",
-                ) is SAFE_CALL_FAILED:
-                    return
-                st.rerun()
-            if dismiss_column.button(
-                "Dismiss", key=f"dismiss-insight-{insight['id']}"
-            ):
-                if safe_call(
-                    "Dismissing the insight", engine.set_action_status,
-                    int(insight["id"]), "DISMISSED",
-                ) is SAFE_CALL_FAILED:
-                    return
-                st.rerun()
-
+                st.metric("Estimated monthly saving", format_gbp(saving))
+            accept, dismiss = st.columns(2)
+            if accept.button("Accept", key=f"accept-insight-{insight['id']}"):
+                with st.spinner("Saving this insight…"):
+                    result = safe_call(
+                        "Accepting the insight",
+                        engine.set_action_status,
+                        int(insight["id"]),
+                        "ACCEPTED",
+                    )
+                if result is not SAFE_CALL_FAILED:
+                    flash("Insight saved to Handled.")
+                    st.rerun()
+            if dismiss.button("Dismiss", key=f"dismiss-insight-{insight['id']}"):
+                with st.spinner("Dismissing this insight…"):
+                    result = safe_call(
+                        "Dismissing the insight",
+                        engine.set_action_status,
+                        int(insight["id"]),
+                        "DISMISSED",
+                    )
+                if result is not SAFE_CALL_FAILED:
+                    flash("Insight dismissed.", "info")
+                    st.rerun()
     with st.expander("Handled", expanded=False):
         handled = safe_call(
             "Loading handled insights", service.get_handled_insights
@@ -153,18 +294,22 @@ def _render_insights(
             st.markdown(f"**{insight['title']}** · {insight['status'].title()}")
             st.caption(str(insight["explanation"]))
             if st.button("Undo", key=f"undo-insight-{insight['id']}"):
-                if safe_call(
-                    "Restoring the insight", engine.set_action_status,
-                    int(insight["id"]), "PENDING",
-                ) is SAFE_CALL_FAILED:
-                    return
-                st.rerun()
+                with st.spinner("Restoring this insight…"):
+                    result = safe_call(
+                        "Restoring the insight",
+                        engine.set_action_status,
+                        int(insight["id"]),
+                        "PENDING",
+                    )
+                if result is not SAFE_CALL_FAILED:
+                    flash("Insight returned to your list.", "info")
+                    st.rerun()
 
 
 def _generated_insights(
     engine: InsightEngine, transactions: list[Transaction]
 ) -> list[tuple[str, str, float]]:
-    """Convert current data-backed calculations to unique insight titles."""
+    """Convert insights into unique persistent cards."""
     if not transactions:
         return []
     cards = [("Takeaway trend", engine.takeaway_trend(transactions), 0.0)]
@@ -180,9 +325,10 @@ def _generated_insights(
         (
             f"Subscription: {item['merchant']}",
             (
-                f"{item['merchant']} costs about £{item['monthly_cost']:.2f} per "
-                f"month (£{item['yearly_cost']:.2f} per year). Cancel or review it "
-                "if you no longer use it."
+                f"{item['merchant']} costs about "
+                f"{format_gbp(float(item['monthly_cost']))} per month "
+                f"({format_gbp(float(item['yearly_cost']))} per year). "
+                "Cancel or review it if you no longer use it."
             ),
             float(item["monthly_cost"]),
         )

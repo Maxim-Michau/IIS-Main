@@ -212,6 +212,28 @@ def test_manual_category_correction_uses_learning_path_and_validates(engine) -> 
     assert prediction.method == "LEARNED"
 
 
+def test_manual_correction_can_target_only_one_merchant_transaction(engine) -> None:
+    """Disabling merchant-wide correction preserves the other transaction rows."""
+    service = AppService(engine, CategorisationPipeline([RuleCategoriser()]))
+    first = service.repository.add(Transaction(
+        None, datetime.now(), 14.0, "ODD MERCHANT", "Odd Merchant", "Birmingham",
+        category="Other", status="TENTATIVE",
+    ))
+    second = service.repository.add(Transaction(
+        None, datetime.now(), 18.0, "ODD MERCHANT", "Odd Merchant", "Birmingham",
+        category="Other", status="TENTATIVE",
+    ))
+
+    service.correct_category(first.id, "Groceries", apply_to_merchant=False)
+
+    assert service.repository.get(first.id).category == "Groceries"
+    assert service.repository.get(second.id).category == "Other"
+    prediction = service.pipeline.categorise(Transaction(
+        None, datetime.now(), 12.0, "ODD MERCHANT", "Odd Merchant", "Birmingham",
+    ))
+    assert prediction.method != "LEARNED"
+
+
 def test_category_input_is_normalized_and_capped(engine) -> None:
     """Category answers canonicalise case, strip controls, and cap new labels."""
     service = AppService(engine, CategorisationPipeline([RuleCategoriser()]))

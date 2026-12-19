@@ -3,6 +3,7 @@
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
+from hashlib import sha256
 
 
 PALETTE = {
@@ -17,6 +18,29 @@ PALETTE = {
         "#56B4E9", "#F0E442", "#332288", "#AA4499", "#88CCEE",
     ),
 }
+CATEGORY_COLORS = {
+    "Eating Out": "#0072B2",
+    "Education": "#E69F00",
+    "Entertainment": "#009E73",
+    "Groceries": "#D55E00",
+    "Health & Fitness": "#CC79A7",
+    "Other": "#56B4E9",
+    "Rent & Bills": "#F0E442",
+    "Shopping": "#332288",
+    "Subscriptions": "#AA4499",
+    "Takeaways": "#88CCEE",
+    "Transport": "#117733",
+    "Travel": "#882255",
+}
+
+
+def category_color(category: str) -> str:
+    """Return a stable colour for a category across charts and pages."""
+    if category in CATEGORY_COLORS:
+        return CATEGORY_COLORS[category]
+    palette = PALETTE["categorical"]
+    index = int.from_bytes(sha256(category.encode("utf-8")).digest()[:4], "big")
+    return palette[index % len(palette)]
 
 pio.templates["expense_ai"] = go.layout.Template(
     layout=go.Layout(

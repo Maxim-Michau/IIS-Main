@@ -1,6 +1,6 @@
 """Application facade used by the Streamlit UI."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ from expense_ai.models.transaction import Transaction
 from expense_ai.models.categories import normalize_category_name
 from expense_ai.storage.repository import TransactionRepository
 from expense_ai.ai.pipeline import CategorisationPipeline
-from sqlalchemy import select, delete, insert, func
+from sqlalchemy import select, delete, insert, func, update
 from sqlalchemy.orm import Session
 from expense_ai.storage.database import (
     activity_log_table, questions_table, budgets_table, insights_table,
@@ -18,6 +18,7 @@ from expense_ai.storage.database import (
     settings_table,
 )
 from expense_config import settings as app_settings
+from expense_config.settings import INBOX_SNOOZE_HOURS
 
 
 class AppService:
@@ -216,6 +217,7 @@ class AppService:
 
     def get_pending_questions(self) -> list[object]:
         """Return simulated inbox questions."""
+        self.clarification.release_questions()
         with Session(self.repository.engine) as session:
             return [dict(row) for row in session.execute(
                 select(questions_table).where(questions_table.c.status == "PENDING")
@@ -235,6 +237,20 @@ class AppService:
     def release_next_question_batch(self) -> int:
         """Release one demo batch without applying questions already surfaced today."""
         return self.clarification.release_questions(ignore_daily_cap=True)
+
+    def snooze_question(self, question_id: int) -> bool:
+        """Hide one pending inbox question for the configured snooze period."""
+        now = self.clock()
+        with Session(self.repository.engine) as session:
+            result = session.execute(update(questions_table).where(
+                questions_table.c.id == question_id,
+                questions_table.c.status == "PENDING",
+            ).values(
+                status="SNOOZED",
+                snoozed_until=now + timedelta(hours=INBOX_SNOOZE_HOURS),
+            ))
+            session.commit()
+        return result.rowcount > 0
 
     def save_budget(self, category: str, monthly_limit: float, month: str) -> None:
         """Create or replace a category budget for a calendar month."""
@@ -418,17 +434,27 @@ class AppService:
             )
         return message
 
-    def correct_category(self, transaction_id: int, category: str) -> str:
+    def correct_category(
+        self,
+        transaction_id: int,
+        category: str,
+        apply_to_merchant: bool = True,
+    ) -> str:
         """Apply a manual correction through the same learning path as Inbox answers."""
         selected = normalize_category_name(
             category, (item.category for item in self.get_transactions())
         )
         if not selected:
             raise ValueError("Category cannot be empty")
-        return self._apply_category_answer(transaction_id, selected)
+        return self._apply_category_answer(
+            transaction_id, selected, apply_to_merchant=apply_to_merchant
+        )
 
     def _apply_category_answer(
-        self, transaction_id: int, category: str
+        self,
+        transaction_id: int,
+        category: str,
+        apply_to_merchant: bool = True,
     ) -> str:
         """Update merchant transactions and persist reversible learning state."""
         from expense_ai.ai.feedback import FeedbackLearner
@@ -443,13 +469,23 @@ class AppService:
             )).mappings().all()
             affected = [
                 dict(row) for row in merchant_rows
-                if row["id"] == transaction_id
-                or not (
-                    row["method"] == "USER"
-                    and row["status"] in ("CONFIRMED", "CORRECTED")
-                    and row["category"] != category
+                if (
+                    row["id"] == transaction_id
+                    if not apply_to_merchant
+                    else row["id"] == transaction_id
+                    or not (
+                        row["method"] == "USER"
+                        and row["status"] in ("CONFIRMED", "CORRECTED")
+                        and row["category"] != category
+                    )
                 )
             ]
+            question_filter = (
+                questions_table.c.transaction_id == transaction_id
+                if not apply_to_merchant
+                else transactions_table.c.merchant_clean
+                == transaction.merchant_clean
+            )
             category_questions = session.execute(
                 select(questions_table)
                 .join(
@@ -457,7 +493,7 @@ class AppService:
                     questions_table.c.transaction_id == transactions_table.c.id,
                 )
                 .where(
-                    transactions_table.c.merchant_clean == transaction.merchant_clean,
+                    question_filter,
                     questions_table.c.question_type == "CATEGORY",
                     questions_table.c.status.in_(("PENDING", "QUEUED")),
                 )
@@ -508,7 +544,10 @@ class AppService:
 
         learner = FeedbackLearner(self.repository.engine, clock=self.clock)
         learner.record_answer(
-            transaction, transaction.category, category, explicit=True
+            transaction,
+            transaction.category,
+            category,
+            explicit=apply_to_merchant,
         )
         with Session(self.repository.engine) as session:
             previous_state["feedback_id"] = session.execute(
@@ -660,6 +699,43 @@ class AppService:
             rows = session.execute(statement.limit(limit)).mappings().all()
         return [dict(row) for row in rows]
 
+    def get_learning_summary(self) -> dict[str, object]:
+        """Return persisted answer/rule totals and the current auto-accept rate."""
+        with Session(self.repository.engine) as session:
+            learned_rules = session.execute(
+                select(func.count()).select_from(merchant_rules_table).where(
+                    merchant_rules_table.c.origin == "LEARNED"
+                )
+            ).scalar_one()
+            answer_count = session.execute(
+                select(func.count()).select_from(feedback_table)
+            ).scalar_one()
+        transactions = self.get_transactions()
+        auto_count = sum(item.status == "AUTO" for item in transactions)
+        return {
+            "learned_rules": int(learned_rules),
+            "answers": int(answer_count),
+            "auto_percent": (
+                auto_count / len(transactions) if transactions else 0.0
+            ),
+            "last_trained_at": self.get_persisted_settings().get(
+                "last_trained_at"
+            ),
+        }
+
+    def get_training_summary(self) -> dict[str, object]:
+        """Return the size and category balance from the last successful fit."""
+        saved = self.get_persisted_settings()
+        try:
+            balance = json.loads(saved.get("training_class_balance", "{}"))
+        except json.JSONDecodeError:
+            balance = {}
+        return {
+            "last_trained_at": saved.get("last_trained_at"),
+            "training_size": int(saved.get("training_set_size", "0")),
+            "class_balance": balance,
+        }
+
     def train_ml_if_ready(self) -> bool:
         """Train the service ML categoriser once enough labelled rows exist."""
         from expense_ai.ai.categorisers.ml import MLCategoriser
@@ -748,4 +824,12 @@ class AppService:
             return False
         if ml not in self.pipeline.categorisers:
             self.pipeline.categorisers.append(ml)
+        class_balance: dict[str, int] = {}
+        for item in labelled_transactions:
+            class_balance[item.category] = class_balance.get(item.category, 0) + 1
+        self._save_settings({
+            "last_trained_at": self.clock().isoformat(),
+            "training_set_size": str(len(labelled_transactions)),
+            "training_class_balance": json.dumps(class_balance, sort_keys=True),
+        })
         return True

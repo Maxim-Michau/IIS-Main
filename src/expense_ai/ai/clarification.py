@@ -56,6 +56,10 @@ class ClarificationEngine:
         """Surface queued questions in priority order within the daily cap."""
         current = now or self.clock()
         with Session(self.engine) as session:
+            session.execute(update(questions_table).where(
+                questions_table.c.status == "SNOOZED",
+                questions_table.c.snoozed_until <= current,
+            ).values(status="QUEUED", snoozed_until=None))
             surfaced_today = session.execute(
                 select(func.count()).select_from(questions_table).where(
                     questions_table.c.status.in_(("PENDING", "ANSWERED")),
@@ -193,6 +197,17 @@ class ClarificationEngine:
                 )
             ).scalar_one())
 
+    def daily_answered_count(self) -> int:
+        """Count questions answered today for the Inbox progress indicator."""
+        with Session(self.engine) as session:
+            return int(session.execute(
+                select(func.count()).select_from(questions_table).where(
+                    questions_table.c.status == "ANSWERED",
+                    func.date(questions_table.c.answered_at)
+                    == self.clock().date().isoformat(),
+                )
+            ).scalar_one())
+
     def _create_question(self, transaction: Transaction, question_type: str,
                          prompt: str, options: list[str]) -> None:
         """Persist a queued question unless an equivalent active one exists."""
@@ -200,7 +215,7 @@ class ClarificationEngine:
             duplicate = session.execute(select(questions_table).where(
                 questions_table.c.transaction_id == transaction.id,
                 questions_table.c.question_type == question_type,
-                questions_table.c.status.in_(("QUEUED", "PENDING")),
+                questions_table.c.status.in_(("QUEUED", "PENDING", "SNOOZED")),
             )).first()
             if duplicate:
                 return

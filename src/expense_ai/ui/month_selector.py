@@ -7,6 +7,8 @@ import streamlit as st
 
 from expense_ai.insights.insight_engine import monthly_category_spending
 from expense_ai.models.transaction import Transaction
+from expense_ai.ui.components import format_gbp
+from expense_config.settings import BUDGET_WARNING_THRESHOLD
 
 
 def available_months(transactions: list[Transaction]) -> list[str]:
@@ -46,11 +48,11 @@ def render_budget_progress(
     monthly = monthly_category_spending(transactions, month)
     for category, limit in budgets.items():
         spent = monthly.get(category, 0.0)
-        st.write(f"**{category}** · GBP {spent:.2f} of GBP {limit:.2f}")
+        st.write(f"**{category}** · {format_gbp(spent)} of {format_gbp(limit)}")
         if limit == 0:
             if spent > 0:
                 st.progress(1.0, text="No budget set")
-                st.error(f"GBP {spent:.2f} over the £0.00 budget.")
+                st.error(f"{format_gbp(spent)} over the £0.00 budget.")
             else:
                 st.progress(0.0, text="No spending against £0.00 budget")
                 st.caption("No spending against this zero budget.")
@@ -59,7 +61,10 @@ def render_budget_progress(
         st.progress(min(1.0, ratio), text=f"{ratio:.0%} used")
         if spent >= limit:
             st.error(f"GBP {spent - limit:.2f} over budget.")
-        elif ratio >= 0.80:
-            st.warning(f"GBP {limit - spent:.2f} remaining; budget is at least 80% used.")
+        elif ratio >= BUDGET_WARNING_THRESHOLD:
+            st.warning(
+                f"{format_gbp(limit - spent)} remaining; budget is at least "
+                f"{BUDGET_WARNING_THRESHOLD:.0%} used."
+            )
         else:
-            st.caption(f"GBP {limit - spent:.2f} remaining.")
+            st.caption(f"{format_gbp(limit - spent)} remaining.")

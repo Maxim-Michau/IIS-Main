@@ -1,65 +1,346 @@
 """Dashboard Streamlit view."""
 
+from datetime import date, datetime, timedelta
+
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from expense_ai.ui.components import safe_call
+from expense_ai.insights.insight_engine import InsightEngine
+from expense_ai.ui.components import (
+    empty_state,
+    format_gbp,
+    metric_card,
+    page_header,
+    safe_call,
+)
+from expense_ai.ui.month_selector import (
+    current_month_is_partial,
+    monthly_category_spending,
+)
+from expense_ai.ui.theme import PALETTE, category_color
+from expense_config.settings import (
+    DAILY_SPENDING_AVERAGE_DAYS,
+    DASHBOARD_DEFAULT_RANGE_DAYS,
+    DASHBOARD_INSIGHT_LIMIT,
+    DASHBOARD_QUICK_RANGES,
+    DASHBOARD_TOP_MERCHANTS,
+)
+
+
+CHART_CONFIG = {
+    "displaylogo": False,
+    "modeBarButtonsToRemove": ["lasso2d", "select2d"],
+    "responsive": True,
+}
 
 
 def render(service: object) -> None:
-    """Render dashboard charts and budget progress."""
-    st.header("Dashboard")
+    """Render spending KPIs, filters, charts, and data-backed insights."""
+    page_header(
+        "Dashboard",
+        "A clear view of where your money goes and where you could save.",
+        ":material/dashboard:",
+    )
     transactions = safe_call("Loading transactions", service.get_transactions) or []
     if not transactions:
-        st.info("No transactions yet.")
+        empty_state(
+            "📊",
+            "No transactions yet",
+            "Load synthetic demo data to see spending patterns and practical insights.",
+            "Open settings",
+            lambda: st.switch_page("pages/settings.py"),
+        )
         return
-    from expense_ai.ui.month_selector import (
-        current_month_is_partial, render_budget_progress, select_data_month,
+
+    frame = pd.DataFrame(
+        [
+            {
+                "timestamp": transaction.timestamp,
+                "amount": transaction.amount,
+                "category": transaction.category,
+                "merchant": transaction.merchant_clean,
+                "location": transaction.location or "Unknown",
+            }
+            for transaction in transactions
+        ]
     )
-    now = service.clock()
-    if current_month_is_partial(now):
-        st.caption(f"{now:%B %Y} is partial.")
-    budget_month = select_data_month(transactions, "Budget month")
-    frame = pd.DataFrame([vars(transaction) for transaction in transactions])
     frame["timestamp"] = pd.to_datetime(frame["timestamp"])
-    col1, col2 = st.columns(2)
-    with col1:
-        start = st.date_input("From", frame["timestamp"].min().date())
-    with col2:
-        category_filter = st.multiselect("Category", sorted(frame["category"].dropna().unique()))
-    filtered = frame[frame["timestamp"].dt.date >= start]
-    if category_filter:
-        filtered = filtered[filtered["category"].isin(category_filter)]
+    now = service.clock()
+    _render_kpis(service, transactions, frame, now)
+    if current_month_is_partial(now):
+        st.caption(f"{now:%B %Y} is a partial month.")
+
+    minimum_date = frame["timestamp"].dt.date.min()
+    maximum_date = min(frame["timestamp"].dt.date.max(), now.date())
+    quick_range = st.segmented_control(
+        "Quick range",
+        options=list(DASHBOARD_QUICK_RANGES),
+        default=f"{DASHBOARD_DEFAULT_RANGE_DAYS} days",
+        key="dashboard_quick_range",
+    )
+    default_range = f"{DASHBOARD_DEFAULT_RANGE_DAYS} days"
+    selected_range = quick_range or default_range
+    if st.session_state.get("_dashboard_last_range") != selected_range:
+        days = DASHBOARD_QUICK_RANGES[selected_range]
+        start = minimum_date if days is None else max(
+            minimum_date, maximum_date - timedelta(days=days - 1)
+        )
+        st.session_state["dashboard_date_range"] = (start, maximum_date)
+        st.session_state["_dashboard_last_range"] = selected_range
+    columns = st.columns([1.5, 1])
+    with columns[0]:
+        date_range = st.date_input(
+            "Date range",
+            value=st.session_state["dashboard_date_range"],
+            min_value=minimum_date,
+            max_value=maximum_date,
+            key="dashboard_date_range",
+            help="Choose the transactions included in the dashboard.",
+        )
+    with columns[1]:
+        categories = sorted(frame["category"].dropna().unique())
+        selected_categories = st.multiselect(
+            "Categories",
+            categories,
+            placeholder="All categories",
+            help="Limit the charts to selected categories.",
+            key="dashboard_categories",
+        )
+    if not isinstance(date_range, (tuple, list)) or len(date_range) != 2:
+        start_date, end_date = minimum_date, maximum_date
+    else:
+        start_date, end_date = date_range
+    filtered = frame[
+        (frame["timestamp"].dt.date >= start_date)
+        & (frame["timestamp"].dt.date <= end_date)
+    ]
+    if selected_categories:
+        filtered = filtered[filtered["category"].isin(selected_categories)]
     if filtered.empty:
-        st.info("No transactions match these filters.")
+        with st.container(border=True):
+            st.markdown("### 🔎 No transactions match these filters")
+            st.write("Try a wider date range or clear the selected categories.")
+            st.button("Clear filters", on_click=_clear_filters)
         return
 
-    metrics = st.columns(4)
-    metrics[0].metric("Transactions", len(filtered))
-    metrics[1].metric("Total spend", f"£{filtered['amount'].sum():,.2f}")
-    metrics[2].metric("Average", f"£{filtered['amount'].mean():,.2f}")
-    metrics[3].metric("Categories", filtered["category"].nunique())
-
-    category_totals = filtered.groupby("category", as_index=False)["amount"].sum()
-    spending = filtered.assign(date=filtered["timestamp"].dt.date).groupby("date", as_index=False)["amount"].sum()
-    merchants = filtered.groupby("merchant_clean", as_index=False)["amount"].sum().nlargest(10, "amount")
-    locations = filtered.groupby("location", as_index=False)["amount"].sum()
-
-    left, right = st.columns(2)
-    left.plotly_chart(px.pie(category_totals, names="category", values="amount", hole=0.55,
-                             title="Spending by category"), use_container_width=True)
-    right.plotly_chart(px.bar(spending, x="date", y="amount", title="Spending over time"),
-                       use_container_width=True)
-    left.plotly_chart(px.bar(merchants, x="merchant_clean", y="amount", title="Top merchants"),
-                      use_container_width=True)
-    right.plotly_chart(px.bar(locations, x="location", y="amount", title="Spending by location"),
-                       use_container_width=True)
-    st.subheader("Budget progress")
-    render_budget_progress(
-        transactions,
-        safe_call(
-            "Loading budgets", service.get_budgets, budget_month
-        ) or {},
-        budget_month,
+    _render_charts(filtered, start_date, end_date)
+    safe_call(
+        "Calculating dashboard insights", _render_ai_insights, transactions, now
     )
+
+
+def _render_kpis(
+    service: object,
+    transactions: list[object],
+    frame: pd.DataFrame,
+    now: datetime,
+) -> None:
+    """Show five current, data-backed summary metrics."""
+    month = now.strftime("%Y-%m")
+    current_month = frame[frame["timestamp"].dt.strftime("%Y-%m") == month]
+    previous_month = now.replace(day=1) - timedelta(days=1)
+    previous_total = float(
+        frame.loc[
+            frame["timestamp"].dt.strftime("%Y-%m")
+            == previous_month.strftime("%Y-%m"),
+            "amount",
+        ].sum()
+    )
+    current_total = float(current_month["amount"].sum())
+    month_delta = current_total - previous_total
+    category_totals = frame.groupby("category")["amount"].sum()
+    largest_category = (
+        str(category_totals.idxmax()) if not category_totals.empty else "—"
+    )
+    pending = safe_call("Loading inbox questions", service.get_pending_questions)
+    pending_count = len(pending) if pending is not None else 0
+    budgets = safe_call("Loading budgets", service.get_budgets, month) or {}
+    monthly_spend = monthly_category_spending(transactions, month)
+    on_track = sum(
+        monthly_spend.get(category, 0.0) <= limit
+        for category, limit in budgets.items()
+    )
+    budget_value = f"{on_track} of {len(budgets)} on track" if budgets else "Not set"
+
+    metrics = st.columns(5)
+    with metrics[0]:
+        metric_card("Total spend", format_gbp(float(frame["amount"].sum())))
+    with metrics[1]:
+        metric_card(
+            "This month",
+            format_gbp(current_total),
+            delta=(
+                f"£{month_delta:+,.2f} vs last month"
+                if previous_total else None
+            ),
+            help="This month may be partial; the comparison is with the previous month.",
+            delta_color="inverse",
+        )
+    with metrics[2]:
+        metric_card(
+            "Biggest category",
+            largest_category,
+            help=(
+                format_gbp(float(category_totals.get(largest_category, 0.0)))
+                if largest_category != "—" else "No category data"
+            ),
+        )
+    with metrics[3]:
+        metric_card("Pending questions", str(pending_count))
+        if pending_count and st.button("Open inbox", key="dashboard-open-inbox"):
+            st.switch_page("pages/inbox.py")
+    with metrics[4]:
+        metric_card("Budget health", budget_value)
+        if not budgets:
+            if st.button("Set a budget", key="dashboard-set-budget"):
+                st.switch_page("pages/budgets.py")
+
+
+def _render_charts(
+    frame: pd.DataFrame,
+    start_date: date,
+    end_date: date,
+) -> None:
+    """Render category, time, merchant, and location charts consistently."""
+    st.subheader("Spending patterns")
+    category_totals = (
+        frame.groupby("category", as_index=False)["amount"].sum()
+        .sort_values("amount", ascending=False)
+    )
+    total = float(category_totals["amount"].sum())
+    category_fig = px.pie(
+        category_totals,
+        names="category",
+        values="amount",
+        hole=0.62,
+        title="Spending by category",
+        color="category",
+        color_discrete_map={
+            category: category_color(category)
+            for category in category_totals["category"]
+        },
+    )
+    category_fig.update_layout(
+        annotations=[{
+            "text": format_gbp(total),
+            "x": 0.5,
+            "y": 0.5,
+            "showarrow": False,
+            "font": {"size": 16},
+        }]
+    )
+
+    daily = (
+        frame.assign(day=frame["timestamp"].dt.floor("D"))
+        .groupby("day", as_index=False)["amount"].sum()
+        .set_index("day")
+    )
+    complete_days = pd.date_range(start_date, end_date, freq="D")
+    daily = daily.reindex(complete_days, fill_value=0).rename_axis("day")
+    daily["rolling_average"] = daily["amount"].rolling(
+        DAILY_SPENDING_AVERAGE_DAYS, min_periods=1
+    ).mean()
+    spending_fig = px.area(
+        daily.reset_index(),
+        x="day",
+        y="amount",
+        title=(
+            "Daily spending with a "
+            f"{DAILY_SPENDING_AVERAGE_DAYS}-day average"
+        ),
+        labels={"day": "Date", "amount": "Spend (£)"},
+    )
+    spending_fig.add_scatter(
+        x=daily.index,
+        y=daily["rolling_average"],
+        name=f"{DAILY_SPENDING_AVERAGE_DAYS}-day average",
+        mode="lines",
+        line={"color": PALETTE["primary"], "width": 2},
+        hovertemplate=(
+            f"£%{{y:,.2f}}<extra>{DAILY_SPENDING_AVERAGE_DAYS}-day average</extra>"
+        ),
+    )
+
+    merchants = (
+        frame.groupby("merchant", as_index=False)["amount"].sum()
+        .nlargest(DASHBOARD_TOP_MERCHANTS, "amount")
+        .sort_values("amount")
+    )
+    merchant_fig = px.bar(
+        merchants,
+        x="amount",
+        y="merchant",
+        orientation="h",
+        title="Top merchants",
+        labels={"merchant": "Merchant", "amount": "Spend (£)"},
+    )
+    locations = (
+        frame.groupby("location", as_index=False)["amount"].sum()
+        .sort_values("amount", ascending=True)
+    )
+    location_fig = px.bar(
+        locations,
+        x="amount",
+        y="location",
+        orientation="h",
+        title="Spending by location",
+        labels={"location": "Location", "amount": "Spend (£)"},
+    )
+    charts = [
+        (category_fig, "Share of filtered spending by category."),
+        (spending_fig, "Daily totals and a rolling seven-day average."),
+        (merchant_fig, "The ten merchants with the highest filtered spend."),
+        (location_fig, "Filtered spend grouped by recorded location."),
+    ]
+    for index in range(0, len(charts), 2):
+        left, right = st.columns(2)
+        for column, (chart, caption) in zip(
+            (left, right), charts[index:index + 2]
+        ):
+            column.plotly_chart(chart, use_container_width=True, config=CHART_CONFIG)
+            column.caption(caption)
+
+
+def _render_ai_insights(transactions: list[object], now: datetime) -> None:
+    """Show a short strip of actionable suggestions based on stored activity."""
+    engine = InsightEngine(now=now)
+    suggestions = engine.savings_suggestions(transactions)
+    subscriptions = engine.subscription_costs(transactions)
+    takeaway = engine.takeaway_trend(transactions)
+    cards: list[tuple[str, str]] = []
+    if suggestions:
+        suggestion = suggestions[0]
+        cards.append((
+            f"Review {suggestion['category']}",
+            str(suggestion["explanation"]),
+        ))
+    if subscriptions:
+        subscription = subscriptions[0]
+        cards.append((
+            f"Review {subscription['merchant']}",
+            (
+                f"About {format_gbp(float(subscription['monthly_cost']))} monthly "
+                f"({format_gbp(float(subscription['yearly_cost']))} yearly)."
+            ),
+        ))
+    if "not enough" not in takeaway.casefold():
+        cards.append(("Takeaway trend", takeaway))
+    if not cards:
+        return
+    st.subheader("AI insights")
+    for title, evidence in cards[:DASHBOARD_INSIGHT_LIMIT]:
+        with st.container(border=True):
+            st.markdown(f"**{title}**")
+            st.caption(evidence)
+    if st.button("See more in Budgets", key="dashboard-see-budgets"):
+        st.switch_page("pages/budgets.py")
+
+
+def _clear_filters() -> None:
+    """Restore the dashboard's default filter state."""
+    st.session_state.pop("dashboard_categories", None)
+    st.session_state.pop("dashboard_date_range", None)
+    st.session_state.pop("_dashboard_last_range", None)
+    st.session_state["dashboard_quick_range"] = "30 days"
+    st.rerun()

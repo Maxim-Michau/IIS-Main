@@ -11,8 +11,9 @@ from expense_ai.ui.components import (
     format_date,
     format_gbp,
     safe_call,
+    status_progress,
 )
-from expense_ai.ui.theme import PALETTE
+from expense_ai.ui.theme import PALETTE, category_color
 import plotly.io as pio
 
 
@@ -47,6 +48,7 @@ def test_shared_formatters_and_plotly_theme() -> None:
     assert format_date(datetime(2026, 11, 24, 14, 5)) == "Tue 24 Nov, 14:05"
     assert pio.templates.default == "expense_ai"
     assert len(PALETTE["categorical"]) == 10
+    assert format_gbp(-12.0) == "-£12.00"
 
 
 def test_badges_escape_user_supplied_html() -> None:
@@ -68,3 +70,20 @@ def test_confidence_meter_uses_accessible_percentage_and_status_colour() -> None
     markup = render.call_args.args[0]
     assert 'aria-label="Confidence 100%"' in markup
     assert PALETTE["success"] in markup
+
+
+def test_status_progress_escapes_its_accessible_label() -> None:
+    """Budget status labels remain safe while the bar carries a semantic colour."""
+    with patch("expense_ai.ui.components.st.markdown") as render:
+        status_progress(0.9, "<Over budget>", "danger")
+
+    markup = render.call_args.args[0]
+    assert 'aria-label="&lt;Over budget&gt;"' in markup
+    assert PALETTE["danger"] in markup
+
+
+def test_category_colours_are_stable_across_charts() -> None:
+    """Known and custom category colours remain stable across render sessions."""
+    assert category_color("Groceries") == category_color("Groceries")
+    assert category_color("Groceries") != category_color("Shopping")
+    assert category_color("Society") == category_color("Society")

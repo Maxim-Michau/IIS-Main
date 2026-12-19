@@ -139,6 +139,15 @@ def test_settings_reset_clears_seeded_app_and_reruns(
     next(button for button in app.button if button.label == "Reset demo data").click().run(
         timeout=30
     )
+    next(
+        field for field in app.text_input if field.label == "Type RESET"
+    ).set_value("RESET").run(timeout=30)
+    assert service.get_transactions()
+    confirm_button = next(
+        button for button in app.button if button.label == "Confirm reset"
+    )
+    assert not confirm_button.disabled
+    confirm_button.click().run(timeout=30)
 
     assert not app.exception
     assert service.get_transactions() == []
@@ -150,3 +159,104 @@ def test_settings_reset_clears_seeded_app_and_reruns(
             for table in metadata.sorted_tables
         }
     assert all(count == 0 for count in counts.values()), counts
+
+
+def test_advisor_savings_suggestion_uses_transaction_facts(
+    seeded_app_database,
+) -> None:
+    """The Advisor suggestion chip returns a grounded savings recommendation."""
+    service, _ = seeded_app_database
+    for day, amount in ((1, 45.0), (12, 30.0), (24, 25.0)):
+        service.repository.add(Transaction(
+            None, datetime(2026, 11, day), amount,
+            "PAYPAL *JDSPORTS", "JD Sports", "Birmingham",
+            category="Shopping", status="CONFIRMED",
+        ))
+
+    app = AppTest.from_file(f"{PAGE_PATH}/advisor.py")
+    app.run(timeout=30)
+    next(
+        button for button in app.button if button.label == "Where can I save?"
+    ).click().run(timeout=30)
+
+    assert not app.exception
+    assert any("Shopping" in item.value for item in app.markdown)
+    assert any("Based on" in item.value for item in app.caption)
+
+
+def test_settings_save_persists_thresholds_after_service_restart(
+    seeded_app_database,
+) -> None:
+    """Changing AI thresholds in Settings survives a new service instance."""
+    service, _ = seeded_app_database
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py")
+    app.run(timeout=30)
+    next(
+        slider for slider in app.slider
+        if slider.label == "Auto-accept threshold"
+    ).set_value(0.9).run(timeout=30)
+    next(
+        button for button in app.button if button.label == "Save AI behaviour"
+    ).click().run(timeout=30)
+
+    restarted = AppService(service.repository.engine, CategorisationPipeline([]))
+    assert restarted.clarification.auto_threshold == 0.9
+    assert not app.exception
+
+
+def test_budget_form_saves_a_month_specific_limit(seeded_app_database) -> None:
+    """A budget created from the Budgets view is stored for the selected month."""
+    service, _ = seeded_app_database
+    app = AppTest.from_file(f"{PAGE_PATH}/budgets.py")
+    app.run(timeout=30)
+    next(
+        box for box in app.selectbox if box.label == "Category"
+    ).set_value("Groceries").run(timeout=30)
+    next(
+        number for number in app.number_input if number.label == "Monthly budget"
+    ).set_value(125.0).run(timeout=30)
+    next(
+        button for button in app.button if button.label == "Save budget"
+    ).click().run(timeout=30)
+
+    record = next(
+        row for row in service.get_budget_records()
+        if row["category"] == "Groceries"
+    )
+    assert record["month"] == "2026-11"
+    assert record["monthly_limit"] == 125.0
+    assert not app.exception
+
+
+def test_budget_slider_stays_in_sync_with_number_input(
+    seeded_app_database,
+) -> None:
+    """Quick budget selection updates the editable amount control."""
+    app = AppTest.from_file(f"{PAGE_PATH}/budgets.py")
+    app.run(timeout=30)
+    next(
+        slider for slider in app.slider if slider.label == "Quick budget selection"
+    ).set_value(200.0).run(timeout=30)
+
+    assert next(
+        number for number in app.number_input if number.label == "Monthly budget"
+    ).value == 200.0
+    assert not app.exception
+
+
+def test_settings_simulation_uses_synthetic_source_and_selected_count(
+    seeded_app_database,
+) -> None:
+    """The Data tab adds the selected number of bundled synthetic transactions."""
+    service, _ = seeded_app_database
+    before = len(service.get_transactions())
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py")
+    app.run(timeout=30)
+    next(
+        button for button in app.button if button.label == "Simulate new transactions"
+    ).click().run(timeout=30)
+
+    added = service.get_transactions()[before:]
+    assert len(added) == 4
+    assert all(item.source == "SYNTHETIC" for item in added)
+    assert not app.exception
