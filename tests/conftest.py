@@ -3,8 +3,6 @@
 import pytest
 from sqlalchemy.pool import StaticPool
 from sqlalchemy import create_engine
-from expense_ai.storage.database import create_database
-
 
 @pytest.fixture
 def engine():

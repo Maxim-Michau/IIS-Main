@@ -13,15 +13,20 @@ DEFAULT_CATEGORIES = (
 )
 
 
-def normalize_category_name(
-    value: str, known_categories: Iterable[str] = DEFAULT_CATEGORIES
-) -> str:
-    """Trim, sanitise, cap, and case-normalise a category against known names."""
+def sanitize_user_text(value: str, max_length: int) -> str:
+    """Trim text, remove control characters, and enforce a storage-safe length."""
     cleaned = "".join(
         character for character in value
         if unicodedata.category(character) != "Cc"
     )
-    cleaned = cleaned.strip()[:MAX_CATEGORY_LENGTH].strip()
+    return cleaned.strip()[:max_length].strip()
+
+
+def normalize_category_name(
+    value: str, known_categories: Iterable[str] = DEFAULT_CATEGORIES
+) -> str:
+    """Trim, sanitise, cap, and case-normalise a category against known names."""
+    cleaned = sanitize_user_text(value, MAX_CATEGORY_LENGTH)
     if not cleaned:
         return ""
     canonical = {

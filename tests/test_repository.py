@@ -11,7 +11,7 @@ from expense_ai.storage.database import (
     activity_log_table, budgets_table, feedback_table, insights_table, metadata,
     questions_table, merchant_rules_table, transactions_table,
 )
-from expense_config.settings import MAX_CATEGORY_LENGTH
+from expense_config.settings import MAX_CATEGORY_LENGTH, MAX_LOCATION_LENGTH
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
@@ -97,6 +97,32 @@ def test_location_answer_preserves_category_and_updates_location(engine) -> None
     assert updated.location == "Birmingham"
     with Session(engine) as session:
         assert session.execute(select(feedback_table)).all() == []
+
+
+def test_location_answer_strips_controls_and_enforces_maximum_length(engine) -> None:
+    """Location input is cleaned and bounded even when bypassing the UI."""
+    service = AppService(engine, CategorisationPipeline([RuleCategoriser()]))
+    transaction = service.repository.add(Transaction(
+        None, datetime.now(), 12.0, "Greggs", "Greggs", "Unknown",
+        category="Eating Out", status="TENTATIVE",
+    ))
+    with Session(engine) as session:
+        question_id = session.execute(insert(questions_table).values(
+            transaction_id=transaction.id,
+            question_type="LOCATION",
+            prompt_text="Where?",
+            options="",
+            status="PENDING",
+        )).inserted_primary_key[0]
+        session.commit()
+
+    answer = "Leeds\n\x00" + ("x" * MAX_LOCATION_LENGTH)
+    service.answer_question(question_id, answer)
+
+    location = service.repository.get(transaction.id).location
+    assert location == ("Leeds" + "x" * MAX_LOCATION_LENGTH)[:MAX_LOCATION_LENGTH]
+    assert len(location) <= MAX_LOCATION_LENGTH
+    assert "\n" not in location and "\x00" not in location
 
 
 def test_yes_no_answer_does_not_become_a_category(engine) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 from sqlalchemy.engine import Engine
 from expense_ai.models.transaction import Transaction
-from expense_ai.models.categories import normalize_category_name
+from expense_ai.models.categories import normalize_category_name, sanitize_user_text
 from expense_ai.storage.repository import TransactionRepository
 from expense_ai.ai.pipeline import CategorisationPipeline
 from sqlalchemy import select, delete, insert, func, update
@@ -18,7 +18,11 @@ from expense_ai.storage.database import (
     settings_table,
 )
 from expense_config import settings as app_settings
-from expense_config.settings import INBOX_SNOOZE_HOURS
+from expense_config.settings import (
+    INBOX_SNOOZE_HOURS,
+    MAX_LOCATION_LENGTH,
+    MAX_NOTE_LENGTH,
+)
 
 
 class AppService:
@@ -395,6 +399,12 @@ class AppService:
                         == transaction_row["merchant_clean"],
                     )
                 ).all()
+        if is_location:
+            answer = sanitize_user_text(answer, MAX_LOCATION_LENGTH)
+            if not answer:
+                raise ValueError("Location cannot be empty")
+        elif question["question_type"] == "EXTRA_INFO":
+            answer = sanitize_user_text(answer, MAX_NOTE_LENGTH)
         if is_category:
             category = normalize_category_name(
                 answer, (item.category for item in self.get_transactions())

@@ -8,7 +8,7 @@ import random
 import pandas as pd
 import streamlit as st
 
-from expense_ai.ui.components import SAFE_CALL_FAILED, format_gbp, safe_call
+from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.flash import flash
 from expense_config import settings as app_settings

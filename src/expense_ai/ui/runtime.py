@@ -1,16 +1,20 @@
 """Shared runtime resources for the Streamlit entry point and pages."""
 
 from collections.abc import Callable
+import logging
+from time import perf_counter
 
 import streamlit as st
 
 from expense_ai.ui.cache import current_data_version
-from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.components import SAFE_CALL_FAILED, configure_logging, safe_call
 from expense_ai.ui.flash import show_flash
 from expense_config import settings
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
 from expense_ai.storage.database import create_database
+
+logger = logging.getLogger("expense_ai.ui")
 
 
 @st.cache_resource
@@ -26,4 +30,15 @@ def render_page(render_view: Callable[[AppService], None]) -> None:
     show_flash()
     service = safe_call("Starting the application", get_service)
     if service is not SAFE_CALL_FAILED:
-        render_view(service)
+        started = perf_counter()
+        try:
+            render_view(service)
+        finally:
+            if settings.DEBUG_TIMINGS:
+                configure_logging()
+                page_name = render_view.__module__.rsplit(".", maxsplit=1)[-1]
+                logger.info(
+                    "Rendered %s in %.3f seconds",
+                    page_name,
+                    perf_counter() - started,
+                )

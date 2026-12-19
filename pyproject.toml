@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69", "wheel"]
+requires = ["setuptools>=69,<81", "wheel>=0.42,<1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,12 @@ version = "0.1.0"
 description = "Offline-first personal finance assistant"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3,<9",
+    "ruff>=0.8,<1",
+]
 
 [tool.setuptools]
 package-dir = {"" = "src", "expense_config" = "expense_config"}
@@ -18,3 +24,11 @@ include = ["expense_ai*", "expense_config*"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+src = ["src", "expense_config", "scripts", "tests"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

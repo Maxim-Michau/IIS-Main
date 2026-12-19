@@ -46,8 +46,12 @@ class LLMCategoriser(Categoriser):
                     messages=[{"role": "user", "content": prompt}],
                 )
                 return self._parse(response.content[0].text)
-            except Exception:
-                logger.exception("LLM categorisation attempt %s failed", attempt + 1)
+            except Exception as error:
+                logger.warning(
+                    "LLM categorisation attempt %s failed (%s)",
+                    attempt + 1,
+                    type(error).__name__,
+                )
         return Prediction(
             "Other", 0.20, "LLM unavailable; offline rules remain in use.", "LLM"
         )

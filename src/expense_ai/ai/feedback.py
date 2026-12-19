@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from typing import Callable
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, select
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
 from expense_ai.models.transaction import Transaction

@@ -3,7 +3,6 @@
 from datetime import datetime
 from expense_ai.models.transaction import Transaction
 from expense_ai.ai.categorisers.ml import MLCategoriser
-import tempfile
 from expense_ai.services.app_service import AppService
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.ai.categorisers.rule import RuleCategoriser

@@ -26,7 +26,7 @@ def test_safe_call_returns_success_and_redacts_errors(monkeypatch) -> None:
         raise RuntimeError("failed with example-test-key")
 
     with (
-        patch("expense_ai.ui.components._configure_logging"),
+        patch("expense_ai.ui.components.configure_logging"),
         patch("expense_ai.ui.components.logger.error") as log_error,
         patch("expense_ai.ui.components.st.error") as show_error,
         patch("expense_ai.ui.components.st.expander", return_value=nullcontext()),

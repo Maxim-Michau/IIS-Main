@@ -12,6 +12,7 @@ from expense_config import settings
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
+from expense_ai.sources.synthetic import SyntheticBankSource
 from expense_ai.storage.database import create_database
 from expense_ai.storage.database import metadata
 from sqlalchemy import func, select
@@ -66,11 +67,44 @@ def seeded_app_database(
         settings.DATABASE_URL = original_database_url
 
 
+@pytest.fixture
+def empty_app_database(monkeypatch, tmp_path) -> Iterator[AppService]:
+    """Point the app at an isolated, empty database."""
+    original_database_url = settings.DATABASE_URL
+    database_url = f"sqlite:///{(tmp_path / 'empty' / 'app.db').as_posix()}"
+    monkeypatch.setenv("EXPENSE_AI_DATABASE_URL", database_url)
+    importlib.reload(settings)
+    monkeypatch.setattr(settings, "MODEL_PATH", tmp_path / "model.joblib")
+    engine = create_database(settings.DATABASE_URL)
+    service = AppService(engine, CategorisationPipeline([]))
+    st.cache_resource.clear()
+
+    try:
+        yield service
+    finally:
+        st.cache_resource.clear()
+        engine.dispose()
+        settings.DATABASE_URL = original_database_url
+
+
 def test_app_loads_without_exceptions(seeded_app_database) -> None:
     """The dashboard renders against seeded temporary data."""
     app = AppTest.from_file(APP_PATH)
     app.run(timeout=30)
     assert not app.exception
+
+
+def test_empty_database_shows_welcome_and_every_page_renders(
+    empty_app_database,
+) -> None:
+    """An empty install shows onboarding and keeps every page usable."""
+    welcome = AppTest.from_file(APP_PATH).run(timeout=30)
+    assert not welcome.exception
+    assert any(button.label == "Load demo data" for button in welcome.button)
+
+    for view in ("Dashboard", "Inbox", "Transactions", "Advisor", "Budgets", "Settings"):
+        page = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py").run(timeout=30)
+        assert not page.exception, view
 
 
 def test_each_view_loads_without_exceptions(seeded_app_database) -> None:
@@ -79,6 +113,89 @@ def test_each_view_loads_without_exceptions(seeded_app_database) -> None:
         app = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py")
         app.run(timeout=30)
         assert not app.exception
+
+
+def test_synthetic_walkthrough_loads_learns_undoes_and_persists(
+    empty_app_database, monkeypatch,
+) -> None:
+    """Exercise the main synthetic-data journey across rendered pages."""
+    service = empty_app_database
+    monkeypatch.setattr(settings, "DEBUG_TIMINGS", True)
+    service.enable_ml_training = False
+    service.ingest_all(SyntheticBankSource().fetch_transactions())
+
+    for view in ("Dashboard", "Inbox", "Transactions", "Advisor", "Budgets", "Settings"):
+        page = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py").run(timeout=60)
+        assert not page.exception, view
+
+    inbox = AppTest.from_file(f"{PAGE_PATH}/inbox.py").run(timeout=30)
+    pending = service.get_pending_questions()
+    category_question = next(
+        question for question in pending
+        if question["question_type"] == "CATEGORY"
+    )
+    transaction = service.repository.get(category_question["transaction_id"])
+    assert transaction is not None
+    merchant = transaction.merchant_clean
+    before = {
+        item.id: item.category for item in service.get_transactions()
+        if item.merchant_clean == merchant
+    }
+    category = str(category_question["options"]).split("|")[0]
+    answer_key = (
+        f"q-{category_question['id']}-suggestion-{category}"
+    )
+    next(button for button in inbox.button if button.key == answer_key).click().run(
+        timeout=30
+    )
+    assert all(
+        item.category == category
+        for item in service.get_transactions()
+        if item.merchant_clean == merchant
+    )
+    next(button for button in inbox.button if button.label == "Undo answer").click().run(
+        timeout=30
+    )
+    assert {
+        item.id: item.category for item in service.get_transactions()
+        if item.merchant_clean == merchant
+    } == before
+    assert not inbox.exception
+
+    advisor = AppTest.from_file(f"{PAGE_PATH}/advisor.py").run(timeout=30)
+    next(
+        button for button in advisor.button if button.label == "Where can I save?"
+    ).click().run(timeout=30)
+    assert not advisor.exception
+    assert any("Based on" in item.value for item in advisor.caption)
+
+    budgets = AppTest.from_file(f"{PAGE_PATH}/budgets.py").run(timeout=30)
+    next(box for box in budgets.selectbox if box.label == "Category").set_value(
+        "Groceries"
+    ).run(timeout=30)
+    next(number for number in budgets.number_input if number.label == "Monthly budget").set_value(
+        250.0
+    ).run(timeout=30)
+    next(button for button in budgets.button if button.label == "Save budget").click().run(
+        timeout=30
+    )
+    assert any(
+        record["category"] == "Groceries" and record["monthly_limit"] == 250.0
+        for record in service.get_budget_records()
+    )
+
+    settings_page = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(
+        slider for slider in settings_page.slider
+        if slider.label == "Auto-accept threshold"
+    ).set_value(0.95).run(timeout=30)
+    next(
+        button for button in settings_page.button
+        if button.label == "Save AI behaviour"
+    ).click().run(timeout=30)
+    restarted = AppService(service.repository.engine, CategorisationPipeline([]))
+    assert restarted.clarification.auto_threshold == 0.95
+    assert not settings_page.exception
 
 
 def test_inbox_category_answer_updates_data_end_to_end(seeded_app_database) -> None:

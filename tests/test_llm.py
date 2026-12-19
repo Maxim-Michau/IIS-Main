@@ -1,6 +1,8 @@
 """Tests for optional LLM categorisation."""
 
 from datetime import datetime
+import logging
+
 from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.models.transaction import Transaction
 
@@ -100,3 +102,26 @@ def test_llm_connection_test_makes_one_small_request(monkeypatch) -> None:
 
     assert client.request["model"] == "test-model"
     assert client.request["max_tokens"] == 8
+
+
+def test_llm_failure_log_does_not_expose_provider_error_or_key(caplog) -> None:
+    """Provider failures log only their type and never echo credential text."""
+    secret = "sk-test-secret"
+
+    class FailingClient:
+        class Messages:
+            @staticmethod
+            def create(**kwargs):
+                raise RuntimeError(f"request failed with {secret}")
+
+        messages = Messages()
+
+    categoriser = LLMCategoriser(enabled=True, client=FailingClient())
+    with caplog.at_level(logging.WARNING):
+        prediction = categoriser.categorise(
+            Transaction(None, datetime.now(), 10.0, "TRAIN", "Train", "London")
+        )
+
+    assert prediction.category == "Other"
+    assert secret not in caplog.text
+    assert "RuntimeError" in caplog.text

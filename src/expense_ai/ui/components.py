@@ -34,7 +34,7 @@ class _CallFailed:
 SAFE_CALL_FAILED = _CallFailed()
 
 
-def _configure_logging() -> None:
+def configure_logging() -> None:
     """Install one rotating application log handler."""
     if any(isinstance(handler, RotatingFileHandler) for handler in logger.handlers):
         return
@@ -57,7 +57,7 @@ def safe_call(action: str, function: Callable[..., T], *args: object,
     try:
         return function(*args, **kwargs)
     except Exception as error:
-        _configure_logging()
+        configure_logging()
         message = str(error)
         api_key = os.getenv("ANTHROPIC_API_KEY")
         if api_key:

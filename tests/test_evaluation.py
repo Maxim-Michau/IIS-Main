@@ -17,7 +17,6 @@ from expense_ai.ai.categorisers.rule import RuleCategoriser
 from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.ai.categorisers.base import Categoriser
-from expense_ai.models.transaction import Transaction
 from expense_ai.sources.synthetic import SyntheticBankSource
 
 
