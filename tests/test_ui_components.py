@@ -1,9 +1,19 @@
 """Tests for shared UI safeguards."""
 
 from contextlib import nullcontext
+from datetime import datetime
 from unittest.mock import patch
 
-from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.components import (
+    SAFE_CALL_FAILED,
+    badge,
+    confidence_meter,
+    format_date,
+    format_gbp,
+    safe_call,
+)
+from expense_ai.ui.theme import PALETTE
+import plotly.io as pio
 
 
 def test_safe_call_returns_success_and_redacts_errors(monkeypatch) -> None:
@@ -29,3 +39,32 @@ def test_safe_call_returns_success_and_redacts_errors(monkeypatch) -> None:
     assert "example-test-key" not in log_message
     assert "example-test-key" not in detail_message
     show_error.assert_called_once()
+
+
+def test_shared_formatters_and_plotly_theme() -> None:
+    """Monetary/date formatters and chart defaults share the product style."""
+    assert format_gbp(1234.5) == "£1,234.50"
+    assert format_date(datetime(2026, 11, 24, 14, 5)) == "Tue 24 Nov, 14:05"
+    assert pio.templates.default == "expense_ai"
+    assert len(PALETTE["categorical"]) == 10
+
+
+def test_badges_escape_user_supplied_html() -> None:
+    """Unsafe merchant/category text is encoded before HTML rendering."""
+    with patch("expense_ai.ui.components.st.markdown") as render:
+        badge('<img src=x onerror="alert(1)">', "success")
+
+    markup = render.call_args.args[0]
+    assert "<img" not in markup
+    assert "&lt;img" in markup
+    render.assert_called_once_with(markup, unsafe_allow_html=True)
+
+
+def test_confidence_meter_uses_accessible_percentage_and_status_colour() -> None:
+    """Confidence meter clamps invalid bounds and renders the right colour."""
+    with patch("expense_ai.ui.components.st.markdown") as render:
+        confidence_meter(1.5)
+
+    markup = render.call_args.args[0]
+    assert 'aria-label="Confidence 100%"' in markup
+    assert PALETTE["success"] in markup

@@ -12,8 +12,16 @@ from expense_ai.ui.views.dashboard import render as render_dashboard
 from expense_ai.ui.views.inbox import render as render_inbox
 from expense_ai.ui.views.settings import render as render_settings
 from expense_ai.ui.views.transactions import render as render_transactions
+from expense_ai.ui.theme import inject_css
 
 
+st.set_page_config(
+    page_title="expense-ai",
+    page_icon="💷",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+inject_css()
 
 
 @st.cache_resource
@@ -23,7 +31,6 @@ def get_service() -> AppService:
     return AppService(engine, build_pipeline(settings))
 
 
-st.set_page_config(page_title="expense-ai", page_icon="£", layout="wide")
 service = get_service()
 
 pending = service.get_pending_questions()
