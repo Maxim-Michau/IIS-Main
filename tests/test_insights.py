@@ -97,6 +97,36 @@ def test_insight_storage_deduplicates_titles_and_updates_savings(engine) -> None
     assert rows[0]["status"] == "DISMISSED"
 
 
+def test_subscription_suggestion_reports_monthly_and_yearly_cost() -> None:
+    """Detected monthly subscriptions provide actionable cost evidence."""
+    transactions = [
+        Transaction(None, datetime(2026, 9, 1), 12.0, "STREAM", "Stream",
+                    None, "Subscriptions"),
+        Transaction(None, datetime(2026, 10, 1), 12.0, "STREAM", "Stream",
+                    None, "Subscriptions"),
+        Transaction(None, datetime(2026, 11, 1), 12.0, "STREAM", "Stream",
+                    None, "Subscriptions"),
+    ]
+
+    cost = InsightEngine().subscription_costs(transactions)[0]
+
+    assert cost["monthly_cost"] == 12.0
+    assert cost["yearly_cost"] == 144.0
+
+
+def test_handled_insights_can_be_undone(engine) -> None:
+    """Handled insight status remains stored and can return to the pending list."""
+    engine_service = InsightEngine(engine=engine)
+    insight_id = engine_service.store_actions("Review", "Evidence", 5.0)
+    engine_service.set_action_status(insight_id, "DISMISSED")
+    engine_service.set_action_status(insight_id, "PENDING")
+
+    with Session(engine) as session:
+        rows = session.execute(select(insights_table)).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["status"] == "PENDING"
+
+
 def test_zero_budget_warns_only_when_spending_is_positive() -> None:
     """A zero limit is meaningful without creating a false warning at zero spend."""
     transactions = [

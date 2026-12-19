@@ -75,3 +75,28 @@ def test_llm_extracts_fenced_json_and_retries_once(monkeypatch) -> None:
     assert prediction.category == "Travel"
     assert client.calls == 2
     assert client.models == ["test-model", "test-model"]
+
+
+def test_llm_connection_test_makes_one_small_request(monkeypatch) -> None:
+    """The connection check makes one minimal request without rendering secrets."""
+    class ConnectionClient:
+        def __init__(self) -> None:
+            self.request = None
+
+        class Messages:
+            def __init__(self, owner: "ConnectionClient") -> None:
+                self.owner = owner
+
+            def create(self, **kwargs):
+                self.owner.request = kwargs
+
+        @property
+        def messages(self):
+            return self.Messages(self)
+
+    client = ConnectionClient()
+    monkeypatch.setenv("ANTHROPIC_MODEL", "test-model")
+    LLMCategoriser(enabled=True, client=client).test_connection()
+
+    assert client.request["model"] == "test-model"
+    assert client.request["max_tokens"] == 8

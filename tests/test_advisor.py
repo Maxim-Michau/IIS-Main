@@ -104,3 +104,45 @@ def test_chart_for_monthly_category_and_merchant_questions() -> None:
     assert merchant_chart.layout.title.text == "Top merchants"
     assert monthly_chart is not None
     assert list(monthly_chart.data[0].x) == ["2026-10", "2026-11"]
+
+
+def test_advisor_recommends_grounded_savings_and_budget_status() -> None:
+    """Savings and budget answers include amounts based on the supplied data."""
+    transactions = [
+        Transaction(None, datetime(2026, 10, 5), 80.0, "Takeout", "Takeout",
+                    None, "Takeaways"),
+        Transaction(None, datetime(2026, 11, 5), 120.0, "Takeout", "Takeout",
+                    None, "Takeaways"),
+        Transaction(None, datetime(2026, 11, 6), 30.0, "Cafe", "Cafe",
+                    None, "Eating Out"),
+        Transaction(None, datetime(2026, 11, 7), 45.0, "Shop", "Shop",
+                    None, "Shopping"),
+    ]
+    advisor = Advisor(
+        transactions,
+        now=datetime(2026, 11, 15),
+        budgets={"Takeaways": 100.0, "Eating Out": 50.0},
+    )
+
+    advice = advisor.answer("Where can I save?")
+    budget = advisor.answer("Am I over budget?")
+
+    assert "Takeaways" in advice
+    assert "£100.00 average monthly spend" in advice
+    assert "2 transactions" in advice
+    assert "Takeaways: £120.00 of £100.00 (over by £20.00)" in budget
+    assert "November 2026 is partial" in budget
+
+
+def test_advisor_answers_biggest_purchase_and_unknown_question() -> None:
+    """New factual intents answer exactly and unknown intents suggest examples."""
+    transactions = [
+        Transaction(None, datetime(2026, 10, 5), 10.0, "Cafe", "Cafe",
+                    None, "Eating Out"),
+        Transaction(None, datetime(2026, 11, 5), 25.0, "Rail", "Rail",
+                    None, "Transport"),
+    ]
+    advisor = Advisor(transactions, now=datetime(2026, 11, 15))
+
+    assert "£25.00 at Rail" in advisor.answer("What was my biggest purchase?")
+    assert "Where can I save?" in advisor.answer("What is my balance?")

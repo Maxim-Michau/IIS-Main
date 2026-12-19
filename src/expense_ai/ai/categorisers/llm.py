@@ -11,6 +11,10 @@ from expense_ai.ai.categorisers.base import Categoriser
 logger = logging.getLogger(__name__)
 
 
+class LLMConnectionError(RuntimeError):
+    """Provider connection failure with no credential-bearing details."""
+
+
 class LLMCategoriser(Categoriser):
     """Clean and classify merchants through a structured Anthropic JSON response."""
 
@@ -46,6 +50,15 @@ class LLMCategoriser(Categoriser):
                 logger.exception("LLM categorisation attempt %s failed", attempt + 1)
         return Prediction(
             "Other", 0.20, "LLM unavailable; offline rules remain in use.", "LLM"
+        )
+
+    def test_connection(self) -> None:
+        """Send a single minimal request to verify provider credentials."""
+        self._ensure_client()
+        self.client.messages.create(
+            model=os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+            max_tokens=8,
+            messages=[{"role": "user", "content": "Reply with OK."}],
         )
 
     def _ensure_client(self) -> None:

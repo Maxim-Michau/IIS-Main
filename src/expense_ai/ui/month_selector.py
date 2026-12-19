@@ -1,5 +1,8 @@
 """Shared data-backed month selection for budget views."""
 
+import calendar
+from datetime import datetime
+
 import streamlit as st
 
 from expense_ai.insights.insight_engine import monthly_category_spending
@@ -9,6 +12,11 @@ from expense_ai.models.transaction import Transaction
 def available_months(transactions: list[Transaction]) -> list[str]:
     """Return unique transaction months in chronological order."""
     return sorted({transaction.timestamp.strftime("%Y-%m") for transaction in transactions})
+
+
+def current_month_is_partial(now: datetime) -> bool:
+    """Return whether the injected current month has not reached its final day."""
+    return now.day < calendar.monthrange(now.year, now.month)[1]
 
 
 def select_data_month(

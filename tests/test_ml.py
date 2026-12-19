@@ -43,9 +43,12 @@ def test_ml_training_uses_feedback_not_true_category(engine, tmp_path, monkeypat
         transactions.append(transaction)
     captured = {}
 
-    def capture_train(self, merchants, categories, amounts, hours):
+    def capture_train(
+        self, merchants, categories, amounts, hours, sample_weight=None
+    ):
         captured["categories"] = list(categories)
         captured["merchants"] = list(merchants)
+        captured["weights"] = list(sample_weight or [])
         self.model = ("trained", object())
         self.model_path = tmp_path / "feedback.joblib"
 
@@ -53,6 +56,7 @@ def test_ml_training_uses_feedback_not_true_category(engine, tmp_path, monkeypat
     assert service.train_ml_if_ready()
     assert set(captured["categories"]) == {"Groceries", "Transport"}
     assert "Never-Use-This" not in captured["categories"]
+    assert set(captured["weights"]) == {4.0}
 
 
 def test_single_example_category_does_not_block_training(engine, tmp_path, monkeypatch) -> None:
@@ -77,14 +81,48 @@ def test_single_example_category_does_not_block_training(engine, tmp_path, monke
             session.commit()
     captured = {}
 
-    def capture_train(self, merchants, selected_categories, amounts, hours):
+    def capture_train(
+        self, merchants, selected_categories, amounts, hours, sample_weight=None
+    ):
         captured["categories"] = list(selected_categories)
+        captured["weights"] = list(sample_weight or [])
         self.model = ("trained", object())
 
     monkeypatch.setattr(MLCategoriser, "train", capture_train)
     assert service.train_ml_if_ready()
     assert len(captured["categories"]) == 10
     assert "Custom" not in captured["categories"]
+    assert set(captured["weights"]) == {4.0}
+
+
+def test_retrained_model_uses_user_corrected_merchant_category(engine, tmp_path) -> None:
+    """Corrected merchant examples affect predictions for similar merchant names."""
+    service = AppService(
+        engine, CategorisationPipeline([RuleCategoriser()]), model_path=tmp_path / "model.joblib"
+    )
+    repository = TransactionRepository(engine)
+    for index in range(5):
+        repository.add(Transaction(
+            None, datetime(2026, 11, 24, 12), 12.0,
+            f"Coffee House {index}", f"Coffee House {index}", "Birmingham",
+            category="Eating Out", status="CORRECTED", method="USER",
+        ))
+        repository.add(Transaction(
+            None, datetime(2026, 11, 24, 12), 20.0,
+            f"Market Store {index}", f"Market Store {index}", "Birmingham",
+            category="Groceries", status="CONFIRMED", method="USER",
+        ))
+
+    assert service.train_ml_if_ready()
+    model = next(
+        item for item in service.pipeline.categorisers
+        if isinstance(item, MLCategoriser)
+    )
+    prediction = model.categorise(Transaction(
+        None, datetime(2026, 11, 24, 12), 11.0,
+        "Coffee House nearby", "Coffee House nearby", "Birmingham",
+    ))
+    assert prediction.category == "Eating Out"
 
 
 def test_corrupt_ml_model_file_falls_back_to_untrained(tmp_path) -> None:

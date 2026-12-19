@@ -118,6 +118,24 @@ def test_recurrence_accepts_patterns_with_eighty_percent_regular_payments(engine
     assert result.interval == "weekly"
 
 
+def test_recurrence_history_is_cached_and_grows_during_a_batch(engine) -> None:
+    """Batch recurrence checks include earlier batch rows without more queries."""
+    repository = TransactionRepository(engine)
+    for day in (1, 8):
+        repository.add(make_transaction(
+            "Gym", datetime(2026, 10, day), 25.0
+        ))
+    detector = RecurrenceDetector(engine)
+    with patch.object(detector, "_merchant_history", wraps=detector._merchant_history) as query:
+        detector.begin_batch()
+        third = make_transaction("Gym", datetime(2026, 10, 15), 25.0)
+        fourth = make_transaction("Gym", datetime(2026, 10, 22), 25.0)
+        assert detector.categorise(third).category == "Subscriptions"
+        assert detector.categorise(fourth).category == "Subscriptions"
+        assert query.call_count == 0
+        detector.end_batch()
+
+
 class _FixedCategoriser(Categoriser):
     def __init__(self, prediction: Prediction) -> None:
         self.prediction = prediction

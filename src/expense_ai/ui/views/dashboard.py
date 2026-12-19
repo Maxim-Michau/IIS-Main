@@ -4,15 +4,22 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
+from expense_ai.ui.components import safe_call
+
 
 def render(service: object) -> None:
     """Render dashboard charts and budget progress."""
     st.header("Dashboard")
-    transactions = service.get_transactions()
+    transactions = safe_call("Loading transactions", service.get_transactions) or []
     if not transactions:
         st.info("No transactions yet.")
         return
-    from expense_ai.ui.month_selector import render_budget_progress, select_data_month
+    from expense_ai.ui.month_selector import (
+        current_month_is_partial, render_budget_progress, select_data_month,
+    )
+    now = service.clock()
+    if current_month_is_partial(now):
+        st.caption(f"{now:%B %Y} is partial.")
     budget_month = select_data_month(transactions, "Budget month")
     frame = pd.DataFrame([vars(transaction) for transaction in transactions])
     frame["timestamp"] = pd.to_datetime(frame["timestamp"])
@@ -50,5 +57,9 @@ def render(service: object) -> None:
                        use_container_width=True)
     st.subheader("Budget progress")
     render_budget_progress(
-        transactions, service.get_budgets(budget_month), budget_month
+        transactions,
+        safe_call(
+            "Loading budgets", service.get_budgets, budget_month
+        ) or {},
+        budget_month,
     )

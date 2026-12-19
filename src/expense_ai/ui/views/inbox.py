@@ -5,13 +5,11 @@ from collections import Counter, defaultdict
 import streamlit as st
 
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
+from expense_ai.models.categories import DEFAULT_CATEGORIES
+from expense_ai.ui.components import safe_call
 
 
-CATEGORIES = [
-    "Groceries", "Eating Out", "Takeaways", "Transport", "Rent & Bills",
-    "Subscriptions", "Shopping", "Entertainment", "Education",
-    "Health & Fitness", "Travel", "Other",
-]
+CATEGORIES = list(DEFAULT_CATEGORIES)
 
 
 def render(service: object) -> None:
@@ -22,26 +20,35 @@ def render(service: object) -> None:
     if message:
         st.success(message)
         st.toast(message)
-    if service.get_last_category_action() and st.button("Undo last category answer"):
-        if service.undo_category_change():
+    if safe_call("Loading answer history", service.get_last_category_action) and st.button(
+        "Undo last category answer"
+    ):
+        if safe_call("Undoing category answer", service.undo_category_change):
             st.info("Last category answer undone.")
             st.rerun()
 
-    questions = service.get_pending_questions()
-    queued_count = service.get_queued_question_count()
+    questions = safe_call(
+        "Loading inbox questions", service.get_pending_questions
+    ) or []
+    queued_count = safe_call(
+        "Loading queued questions", service.get_queued_question_count
+    ) or 0
     if queued_count:
         st.info(f"{queued_count} more questions queued.")
         if st.button("Release next batch (ignores daily cap)"):
-            service.release_next_question_batch()
+            safe_call(
+                "Releasing queued questions", service.release_next_question_batch
+            )
             st.rerun()
     if not questions:
         st.success("No pending questions.")
         return
-    transactions = service.get_transactions()
+    transactions = safe_call("Loading transactions", service.get_transactions) or []
     category_options = list(dict.fromkeys(
         CATEGORIES + [transaction.category for transaction in transactions]
     ))
     by_id = {transaction.id: transaction for transaction in transactions}
+    recurrence_detector = RecurrenceDetector(service.repository.engine)
     by_merchant: dict[str, list[dict[str, object]]] = defaultdict(list)
     for question in questions:
         transaction = by_id.get(question["transaction_id"])
@@ -98,7 +105,7 @@ def render(service: object) -> None:
                     f"Usual weekday: {usual_weekday}"
                 )
 
-            recurrence = RecurrenceDetector(service.repository.engine).detect(
+            recurrence = recurrence_detector.detect(
                 representative, merchant_transactions
             )
             if recurrence.count >= 3:
@@ -136,19 +143,19 @@ def render(service: object) -> None:
                         option for item in grouped_questions
                         for option in str(item["options"] or "").split("|") if option
                     ))
-                    for index, option in enumerate(options):
+                    for option in options:
                         if st.button(
-                            option, key=f"q-{question_id}-option-{index}"
+                            option, key=f"q-{question_id}-option-{option}"
                         ):
                             _answer(service, question_id, option)
                             st.rerun()
                     if question_type == "EXTRA_INFO":
                         note = st.text_input(
                             "Add a note",
-                            key=f"q-{question_id}-note-{len(options)}",
+                            key=f"q-{question_id}-note",
                         )
                         if st.button(
-                            "Save note", key=f"q-{question_id}-save-note-{len(options) + 1}"
+                            "Save note", key=f"q-{question_id}-save-note"
                         ) and note.strip():
                             _answer(service, question_id, note.strip())
                             st.rerun()
@@ -165,8 +172,10 @@ def _category_controls(
         for option in str(question["options"] or "").split("|")
         if option
     ))[:3]
-    for index, category in enumerate(suggestions):
-        if st.button(category, key=f"q-{question_id}-category-button-{index}"):
+    for category in suggestions:
+        if st.button(
+            category, key=f"q-{question_id}-category-suggestion-{category}"
+        ):
             _answer(service, question_id, category)
             st.rerun()
 
@@ -174,15 +183,15 @@ def _category_controls(
     selected = st.selectbox(
         "All categories",
         categories,
-        key=f"q-{question_id}-category-select-{len(suggestions)}",
+        key=f"q-{question_id}-category-select",
     )
     custom = st.text_input(
         "New custom category",
-        key=f"q-{question_id}-custom-category-{len(suggestions) + 1}",
+        key=f"q-{question_id}-custom-category",
     )
     if st.button(
         "Apply category",
-        key=f"q-{question_id}-category-apply-{len(suggestions) + 2}",
+        key=f"q-{question_id}-category-apply",
     ):
         _answer(service, question_id, custom.strip() or selected)
         st.rerun()
@@ -194,23 +203,25 @@ def _location_controls(
     locations: Counter[str],
 ) -> None:
     usual_locations = [location for location, _ in locations.most_common(3)]
-    for index, location in enumerate(usual_locations):
-        if st.button(location, key=f"q-{question_id}-location-button-{index}"):
+    for location in usual_locations:
+        if st.button(location, key=f"q-{question_id}-location-choice-{location}"):
             _answer(service, question_id, location)
             st.rerun()
     location = st.text_input(
         "Location",
-        key=f"q-{question_id}-location-input-{len(usual_locations)}",
+        key=f"q-{question_id}-location-input",
     )
     if st.button(
         "Save location",
-        key=f"q-{question_id}-location-save-{len(usual_locations) + 1}",
+        key=f"q-{question_id}-location-save",
     ) and location.strip():
         _answer(service, question_id, location.strip())
         st.rerun()
 
 
 def _answer(service: object, question_id: int, answer: str) -> None:
-    message = service.answer_question(question_id, answer)
+    message = safe_call(
+        "Saving your answer", service.answer_question, question_id, answer
+    )
     if message:
         st.session_state.last_feedback_message = message

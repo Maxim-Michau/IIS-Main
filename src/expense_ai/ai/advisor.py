@@ -28,11 +28,15 @@ class Advisor:
     """Answer spending questions using real transaction data."""
 
     def __init__(
-        self, transactions: Iterable[Transaction], now: datetime | None = None
+        self,
+        transactions: Iterable[Transaction],
+        now: datetime | None = None,
+        budgets: dict[str, float] | None = None,
     ) -> None:
         """Configure repository data and an injectable reference time."""
         self.transactions = list(transactions)
         self.now = now or datetime.now()
+        self.budgets = budgets or {}
         self.insight_engine = InsightEngine(now=self.now)
 
     def answer(self, question: str) -> str:
@@ -43,6 +47,31 @@ class Advisor:
         lowered = question.casefold()
         requested_month = self._requested_month(lowered, frame)
 
+        if any(phrase in lowered for phrase in (
+            "where can i save", "how can i cut spending", "what should i reduce",
+            "cut spending", "save money",
+        )):
+            return self._saving_advice()
+        if "budget" in lowered:
+            return self._budget_status(frame)
+        if "biggest purchase" in lowered or "largest purchase" in lowered:
+            transaction = max(self.transactions, key=lambda item: item.amount)
+            return (
+                f"Your biggest purchase was £{transaction.amount:.2f} at "
+                f"{transaction.merchant_clean} on "
+                f"{transaction.timestamp:%d %b %Y}."
+            )
+        if "average per week" in lowered or "weekly average" in lowered:
+            first = frame["timestamp"].min()
+            last = frame["timestamp"].max()
+            weeks = max(1.0, (last - first).total_seconds() / (7 * 24 * 60 * 60))
+            average = float(frame["amount"].sum()) / weeks
+            return f"You spent an average of £{average:.2f} per week across your data."
+        if "spend most on" in lowered or "what do i spend most on" in lowered:
+            category, amount = frame.groupby("category")["amount"].sum().idxmax(), (
+                frame.groupby("category")["amount"].sum().max()
+            )
+            return f"You spend the most on {category}: £{amount:.2f} in total."
         if self._contains_term(lowered, "why") or self._contains_term(
             lowered, "expensive"
         ):
@@ -69,7 +98,60 @@ class Advisor:
             lowered, "spent"
         ):
             return self._answer_spending(frame, lowered, requested_month)
-        return "I can explain spending by category, compare your months, or list top merchants."
+        return (
+            "I can help with questions like “Where can I save?”, “Am I over "
+            "budget?”, “What was my biggest purchase?”, “How much did I spend "
+            "on food?”, or “Who are my top merchants?”"
+        )
+
+    def _saving_advice(self) -> str:
+        """Rank controllable categories and include evidence behind each idea."""
+        suggestions = {
+            str(item["category"]): item
+            for item in self.insight_engine.savings_suggestions(self.transactions)
+        }
+        frame = self._frame()
+        ranked = (
+            frame[frame["category"].isin(suggestions)]
+            .groupby("category")["amount"].sum()
+            .sort_values(ascending=False)
+            .head(3)
+        )
+        if ranked.empty:
+            return "I could not find controllable category spending to recommend reducing."
+        advice = []
+        for category, _ in ranked.items():
+            item = suggestions[category]
+            advice.append(
+                f"{category}: {item['explanation']} Evidence: "
+                f"£{float(item['monthly_spend']):.2f} average monthly spend, "
+                f"{int(item['transaction_count'])} transactions, trend "
+                f"{item['trend']}."
+            )
+        return "Here are the best places to review:\n\n" + "\n\n".join(advice)
+
+    def _budget_status(self, frame: pd.DataFrame) -> str:
+        """Report current-month category spending against configured budgets."""
+        if not self.budgets:
+            return "You have not set any budgets yet."
+        current = pd.Period(self.now, freq="M")
+        current_rows = frame[frame["period"] == current]
+        totals = current_rows.groupby("category")["amount"].sum()
+        statuses = []
+        for category, limit in sorted(self.budgets.items()):
+            spent = float(totals.get(category, 0.0))
+            if spent > limit:
+                state = f"over by £{spent - limit:.2f}"
+            else:
+                state = f"£{limit - spent:.2f} remaining"
+            statuses.append(
+                f"{category}: £{spent:.2f} of £{limit:.2f} ({state})"
+            )
+        partial = (
+            f" {self.now.strftime('%B %Y')} is partial."
+            if self._is_partial_month(current) else ""
+        )
+        return "Budget status: " + "; ".join(statuses) + "." + partial
 
     def _answer_spending(
         self, frame: pd.DataFrame, question: str, month: pd.Period | None

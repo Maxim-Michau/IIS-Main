@@ -87,6 +87,11 @@ activity_log_table = Table(
     Column("previous_state", Text),
     Column("created_at", DateTime, nullable=False),
 )
+settings_table = Table(
+    "settings", metadata,
+    Column("key", String, primary_key=True),
+    Column("value", Text, nullable=False),
+)
 
 
 def create_database(database_url: str = DATABASE_URL) -> object:

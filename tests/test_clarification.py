@@ -27,8 +27,39 @@ def test_settings_reject_auto_threshold_not_above_question_threshold(engine) -> 
     """Clarification configuration enforces the threshold ordering invariant."""
     service = AppService(engine, CategorisationPipeline([]))
 
-    with pytest.raises(ValueError, match="must exceed"):
+    with pytest.raises(ValueError, match="Thresholds must satisfy"):
         service.configure_clarification(0.5, 0.5, 5)
+
+
+def test_clarification_settings_persist_across_service_restart(engine) -> None:
+    """Saved thresholds and the daily cap are restored by a new service."""
+    service = AppService(engine, CategorisationPipeline([]))
+    service.configure_clarification(0.92, 0.35, 8)
+
+    restarted = AppService(engine, CategorisationPipeline([]))
+
+    assert restarted.clarification.auto_threshold == 0.92
+    assert restarted.clarification.ask_threshold == 0.35
+    assert restarted.clarification.max_questions_per_day == 8
+    with pytest.raises(ValueError, match="daily cap"):
+        service.configure_clarification(0.9, 0.2, 0)
+
+
+def test_llm_setting_requires_a_key_and_persists_when_available(
+    engine, monkeypatch
+) -> None:
+    """The service gates the LLM on environment credentials and stores its toggle."""
+    service = AppService(engine, CategorisationPipeline([]))
+    with pytest.raises(ValueError, match="API key"):
+        service.set_llm_enabled(True)
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-a-secret")
+    service.set_llm_enabled(True)
+    restarted = AppService(engine, CategorisationPipeline([]))
+
+    assert restarted.llm_enabled is True
+    assert any(item.__class__.__name__ == "LLMCategoriser"
+               for item in restarted.pipeline.categorisers)
 
 
 def test_daily_question_cap(engine) -> None:

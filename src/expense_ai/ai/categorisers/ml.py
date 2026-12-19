@@ -31,6 +31,8 @@ class MLCategoriser(Categoriser):
         """Load a persisted model if available."""
         self.model_path = Path(model_path)
         self.model = None
+        self.training_set_size = 0
+        self.training_class_counts: dict[str, int] = {}
         if self.model_path.exists():
             try:
                 payload = joblib.load(self.model_path)
@@ -53,7 +55,8 @@ class MLCategoriser(Categoriser):
         return self.model is not None
 
     def train(self, merchants: Sequence[str], categories: Sequence[str],
-              amounts: Sequence[float], hours: Sequence[int]) -> None:
+              amounts: Sequence[float], hours: Sequence[int],
+              sample_weight: Sequence[float] | None = None) -> None:
         """Train a calibrated probabilistic classifier."""
         if len(set(categories)) < 2 or len(categories) < 10:
             raise ValueError("At least 10 labelled rows and 2 categories are required")
@@ -70,8 +73,14 @@ class MLCategoriser(Categoriser):
         if cv < 2:
             raise ValueError("Each category needs at least 2 training examples")
         classifier = CalibratedClassifierCV(base, method="sigmoid", cv=cv)
-        classifier.fit(sparse.hstack([merchant_features, numeric]), categories)
+        classifier.fit(
+            sparse.hstack([merchant_features, numeric]),
+            categories,
+            sample_weight=sample_weight,
+        )
         self.model = (features, classifier)
+        self.training_set_size = len(categories)
+        self.training_class_counts = counts
         self.model_path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump({
             "sklearn_version": sklearn.__version__,

@@ -1,10 +1,12 @@
 """Categorisation cascade and confidence aggregation."""
 
 from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.ai.categorisers.context import ContextCategoriser
 from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.models.transaction import Prediction, Transaction
 from expense_config.settings import (
     ASK_THRESHOLD,
+    AUTO_ACCEPT_THRESHOLD,
     CONFLICT_CONFIDENCE_CAP,
     STRONG_METHOD_THRESHOLD,
     SUPPORTING_CONFIDENCE_ADJUSTMENT,
@@ -40,14 +42,22 @@ class CategorisationPipeline:
         predictions: list[Prediction] = []
         supporting: list[Prediction] = []
         llm_categorisers: list[LLMCategoriser] = []
+        decisive_rule = False
         for categoriser in self.categorisers:
             if isinstance(categoriser, LLMCategoriser):
                 llm_categorisers.append(categoriser)
+                continue
+            if decisive_rule and isinstance(categoriser, ContextCategoriser):
                 continue
             prediction = categoriser.categorise(transaction)
             predictions.append(prediction)
             if prediction.method in SUPPORTING_METHODS:
                 supporting.append(prediction)
+            elif (
+                prediction.method in {"LEARNED", "RULE"}
+                and prediction.confidence_score >= AUTO_ACCEPT_THRESHOLD
+            ):
+                decisive_rule = True
 
         label_predictions = [
             prediction for prediction in predictions

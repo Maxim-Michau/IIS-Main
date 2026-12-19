@@ -7,6 +7,7 @@ from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.insights.insight_engine import InsightEngine
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
+from expense_ai.ui.month_selector import current_month_is_partial
 
 
 def test_default_budget_applies_each_month_and_specific_month_overrides(engine) -> None:
@@ -49,3 +50,9 @@ def test_saved_budget_can_be_edited_and_deleted(engine) -> None:
     assert service.get_budgets("2026-03") == {"Groceries": 0.0}
     assert service.delete_budget(int(record["id"]))
     assert service.get_budget_records() == []
+
+
+def test_current_month_partial_label_uses_injected_time() -> None:
+    """Current-month status is deterministic at month boundaries."""
+    assert current_month_is_partial(datetime(2026, 11, 29))
+    assert not current_month_is_partial(datetime(2026, 11, 30, 23, 59))

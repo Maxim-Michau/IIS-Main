@@ -1,6 +1,7 @@
 """Learning from user feedback."""
 
 from datetime import datetime
+from typing import Callable
 from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
@@ -13,11 +14,13 @@ class FeedbackLearner:
     """Store answers, promote rules, and trigger model retraining."""
 
     def __init__(self, engine: Engine, promotion_count: int = RULE_PROMOTION_CONFIRMATIONS,
-                 retrain_count: int = ML_RETRAIN_FEEDBACK_COUNT) -> None:
+                 retrain_count: int = ML_RETRAIN_FEEDBACK_COUNT,
+                 clock: Callable[[], datetime] | None = None) -> None:
         """Configure feedback learning thresholds."""
         self.engine = engine
         self.promotion_count = promotion_count
         self.retrain_count = retrain_count
+        self.clock = clock or datetime.now
 
     def record_answer(self, transaction: Transaction, predicted_category: str,
                       chosen_category: str, explicit: bool = False) -> bool:
@@ -28,7 +31,7 @@ class FeedbackLearner:
                 predicted_category=predicted_category,
                 chosen_category=chosen_category,
                 merchant_clean=transaction.merchant_clean,
-                created_at=datetime.now(),
+                created_at=self.clock(),
             ))
             session.commit()
         transaction.category = chosen_category

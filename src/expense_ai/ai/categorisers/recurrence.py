@@ -1,6 +1,7 @@
 """Detect recurring payment patterns."""
 
 from dataclasses import dataclass
+from collections import defaultdict
 from statistics import median
 from typing import Iterable
 
@@ -35,6 +36,24 @@ class RecurrenceDetector(Categoriser):
 
     def __init__(self, engine: Engine | None = None) -> None:
         self.engine = engine
+        self._history_cache: dict[str, list[Transaction]] | None = None
+
+    def begin_batch(self) -> None:
+        """Load transaction history once for a batch of new transactions."""
+        self._history_cache = defaultdict(list)
+        if self.engine is None:
+            return
+        with Session(self.engine) as session:
+            rows = session.execute(select(transactions_table)).mappings().all()
+        for row in rows:
+            transaction = Transaction(**dict(row))
+            self._history_cache[transaction.merchant_clean.casefold()].append(
+                transaction
+            )
+
+    def end_batch(self) -> None:
+        """Release cached histories after batch ingestion."""
+        self._history_cache = None
 
     def detect(
         self,
@@ -42,7 +61,10 @@ class RecurrenceDetector(Categoriser):
         transactions: Iterable[Transaction] | None = None,
     ) -> RecurrenceResult:
         history = list(transactions) if transactions is not None else self._merchant_history(transaction)
-        matching = [item for item in history if item.merchant_clean == transaction.merchant_clean]
+        matching = [
+            item for item in history
+            if item.merchant_clean.casefold() == transaction.merchant_clean.casefold()
+        ]
         if transaction not in matching:
             matching.append(transaction)
         matching.sort(key=lambda item: item.timestamp)
@@ -80,7 +102,14 @@ class RecurrenceDetector(Categoriser):
         )
 
     def categorise(self, transaction: Transaction) -> Prediction:
-        result = self.detect(transaction)
+        if self._history_cache is None:
+            result = self.detect(transaction)
+        else:
+            merchant_history = self._history_cache[
+                transaction.merchant_clean.casefold()
+            ]
+            result = self.detect(transaction, merchant_history)
+            merchant_history.append(transaction)
         transaction.is_recurring = result.is_recurring
         if result.is_recurring:
             return Prediction(

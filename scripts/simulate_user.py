@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 import tempfile
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from sqlalchemy import create_engine
@@ -58,8 +58,201 @@ def simulated_answer(
     if question_type == "RECURRING":
         return "No"
     if question_type == "EXTRA_INFO":
-        return None
+        return "One-off"
     return None
+
+
+def run_time_holdout(
+    months: int = 6,
+    end_date: date | None = None,
+    pipeline_stage: str = "context",
+    with_mcc: bool = True,
+    apply_feedback: bool = True,
+) -> dict[str, Any]:
+    """Train only on the earlier time slice and score the later slice once."""
+    from expense_config.settings import EVALUATION_SEED, EVALUATION_TRAIN_RATIO
+    from expense_ai.storage.database import (
+        feedback_table, merchant_rules_table, transactions_table,
+    )
+
+    fixed_end = end_date or date.today()
+    all_transactions = sorted(
+        SyntheticBankSource(
+            seed=EVALUATION_SEED, months=months, end_date=fixed_end
+        ).fetch_transactions(),
+        key=lambda item: item.timestamp,
+    )
+    dates = sorted({item.timestamp.date() for item in all_transactions})
+    split_index = max(1, min(
+        len(dates) - 1, int(len(dates) * EVALUATION_TRAIN_RATIO)
+    ))
+    split_date = dates[split_index]
+    training = [item for item in all_transactions if item.timestamp.date() < split_date]
+    heldout = [item for item in all_transactions if item.timestamp.date() >= split_date]
+    if not training or not heldout:
+        raise ValueError("The evaluation dataset must contain training and held-out rows.")
+
+    source_ids = {id(item): index for index, item in enumerate(all_transactions, 1)}
+    if not with_mcc:
+        for item in all_transactions:
+            item.mcc = None
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    metadata.create_all(engine)
+    with tempfile.TemporaryDirectory() as model_dir:
+        model_path = Path(model_dir) / "categoriser.joblib"
+        pipeline_settings = SimpleNamespace(
+            MODEL_PATH=model_path,
+            USE_LLM=False,
+        )
+        pipeline = build_pipeline(pipeline_settings)
+        allowed = ABLATION_STAGES[pipeline_stage]
+        pipeline.categorisers = [
+            item for item in pipeline.categorisers
+            if item.__class__.__name__ in allowed
+        ]
+        service = AppService(
+            engine,
+            pipeline,
+            model_path=model_path,
+            enable_ml_training="MLCategoriser" in allowed,
+        )
+        training_ids: set[int] = set()
+        db_to_source_id: dict[int, int] = {}
+        labels_by_db_id: dict[int, str] = {}
+        answers_applied = 0
+        training_dates: dict[date, list[Transaction]] = defaultdict(list)
+        for item in training:
+            training_dates[item.timestamp.date()].append(item)
+
+        def answer_available_questions() -> int:
+            nonlocal answers_applied
+            answered = 0
+            processed: set[tuple[str, str]] = set()
+            for question in service.get_pending_questions():
+                transaction = service.repository.get(question["transaction_id"])
+                if transaction is None:
+                    continue
+                key = (transaction.merchant_clean, question["question_type"])
+                if key in processed:
+                    continue
+                answer = simulated_answer(
+                    question["question_type"],
+                    transaction,
+                    labels_by_db_id.get(transaction.id),
+                )
+                if answer is not None and service.answer_question(
+                    int(question["id"]), answer
+                ):
+                    processed.add(key)
+                    answered += 1
+            answers_applied += answered
+            return answered
+
+        for current_day, batch in sorted(training_dates.items()):
+            service.clarification.clock = lambda day=current_day: datetime.combine(
+                day, datetime.min.time()
+            )
+            labels = [item.true_category for item in batch]
+            ingested = service.ingest_all(batch)
+            for saved, truth in zip(ingested, labels):
+                if saved.id is None:
+                    continue
+                source_id = source_ids[id(saved)]
+                training_ids.add(source_id)
+                db_to_source_id[saved.id] = source_id
+                if truth is not None:
+                    labels_by_db_id[saved.id] = truth
+            if apply_feedback:
+                answer_available_questions()
+
+        if apply_feedback:
+            while service.get_queued_question_count():
+                if service.release_next_question_batch() == 0:
+                    break
+                if answer_available_questions() == 0:
+                    break
+
+        per_method: dict[str, dict[str, int | float | None]] = {
+            name: {"transactions": 0, "correct": 0, "accuracy": None}
+            for name in ("RULE", "LEARNED", "FUZZY", "ML", "CONTEXT", "RECURRENCE", "LLM")
+        }
+        overall_correct = 0
+        for transaction in heldout:
+            truth = transaction.true_category
+            prediction = pipeline.categorise(transaction)
+            method = prediction.method
+            if method in per_method:
+                bucket = per_method[method]
+                bucket["transactions"] = int(bucket["transactions"]) + 1
+                is_correct = prediction.category == truth
+                bucket["correct"] = int(bucket["correct"]) + int(is_correct)
+            else:
+                bucket = per_method["CONTEXT"]
+                bucket["transactions"] = int(bucket["transactions"]) + 1
+                is_correct = prediction.category == truth
+                bucket["correct"] = int(bucket["correct"]) + int(is_correct)
+            overall_correct += int(prediction.category == truth)
+        for bucket in per_method.values():
+            count = int(bucket["transactions"])
+            if count:
+                bucket["accuracy"] = int(bucket["correct"]) / count
+
+        with Session(engine) as session:
+            feedback_rows = session.execute(select(
+                feedback_table.c.transaction_id,
+                feedback_table.c.merchant_clean,
+                feedback_table.c.chosen_category,
+            )).all()
+            training_feedback_ids = {
+                db_to_source_id[row.transaction_id]
+                for row in feedback_rows
+                if row.transaction_id in db_to_source_id
+            }
+            learned_rules = [
+                dict(row) for row in session.execute(
+                    select(merchant_rules_table)
+                ).mappings().all()
+            ]
+            learned_rule_transaction_ids = set(training_feedback_ids)
+            training_row_count = int(session.execute(
+                select(func.count()).select_from(transactions_table)
+            ).scalar_one())
+        heldout_source_ids = {source_ids[id(item)] for item in heldout}
+        return {
+            "pipeline_stage": pipeline_stage,
+            "with_mcc": with_mcc,
+            "apply_feedback": apply_feedback,
+            "seed": EVALUATION_SEED,
+            "date_start": all_transactions[0].timestamp.date().isoformat(),
+            "date_end": all_transactions[-1].timestamp.date().isoformat(),
+            "split_date": split_date.isoformat(),
+            "training_rows": training_row_count,
+            "heldout_rows": len(heldout),
+            "overall_accuracy": overall_correct / len(heldout),
+            "per_method": per_method,
+            "training_input_ids": sorted(training_ids),
+            "heldout_transaction_ids": sorted(heldout_source_ids),
+            "training_feedback_ids": sorted(training_feedback_ids),
+            "learned_rule_transaction_ids": sorted(learned_rule_transaction_ids),
+            "learned_rules": learned_rules,
+            "training_answer_rules": sorted({
+                (row.merchant_clean, row.chosen_category)
+                for row in feedback_rows
+                if row.transaction_id in db_to_source_id
+            }),
+            "answers_applied": answers_applied,
+            "queued_backlog": service.get_queued_question_count(),
+            "pending_backlog": len(service.get_pending_questions()),
+            "feedback_drained": (
+                service.get_queued_question_count() == 0
+                and len(service.get_pending_questions()) == 0
+            ),
+        }
 
 
 def run_simulation(

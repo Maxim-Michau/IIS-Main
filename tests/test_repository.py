@@ -1,6 +1,7 @@
 """Tests for transaction persistence."""
 
 from datetime import datetime
+import pytest
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.repository import TransactionRepository
 from expense_ai.services.app_service import AppService
@@ -10,6 +11,7 @@ from expense_ai.storage.database import (
     activity_log_table, budgets_table, feedback_table, insights_table, metadata,
     questions_table, merchant_rules_table, transactions_table,
 )
+from expense_config.settings import MAX_CATEGORY_LENGTH
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
@@ -167,6 +169,7 @@ def test_merchant_answer_updates_pending_transactions_and_logs_once(engine) -> N
         assert rule["category"] == "Eating Out"
         assert rule["times_confirmed"] == 1
 
+    assert service.answer_question(question_ids[1], "Other") is None
     assert service.undo_category_change(transaction_ids[0])
     restored = [service.repository.get(transaction_id) for transaction_id in transaction_ids]
     assert all(item.category == "Other" for item in restored)
@@ -207,6 +210,37 @@ def test_manual_category_correction_uses_learning_path_and_validates(engine) -> 
     ))
     assert prediction.category == "Groceries"
     assert prediction.method == "LEARNED"
+
+
+def test_category_input_is_normalized_and_capped(engine) -> None:
+    """Category answers canonicalise case, strip controls, and cap new labels."""
+    service = AppService(engine, CategorisationPipeline([RuleCategoriser()]))
+    transaction = service.repository.add(Transaction(
+        None, datetime.now(), 14.0, "ODD MERCHANT", "Odd Merchant", "Birmingham",
+        category="Other", status="TENTATIVE",
+    ))
+    with Session(engine) as session:
+        question_id = session.execute(insert(questions_table).values(
+            transaction_id=transaction.id,
+            question_type="CATEGORY",
+            prompt_text="Category?",
+            options="Takeaways|Other",
+            status="PENDING",
+        )).inserted_primary_key[0]
+        session.commit()
+
+    service.answer_question(question_id, "  tAkEaWaYs\x00 ")
+    assert service.repository.get(transaction.id).category == "Takeaways"
+
+    another = service.repository.add(Transaction(
+        None, datetime.now(), 14.0, "ANOTHER SHOP", "Another Shop", "Birmingham",
+        category="Other", status="TENTATIVE",
+    ))
+    long_name = "x" * (MAX_CATEGORY_LENGTH + 20)
+    service.correct_category(another.id, long_name)
+    assert service.repository.get(another.id).category == "x" * MAX_CATEGORY_LENGTH
+    with pytest.raises(ValueError, match="cannot be empty"):
+        service.correct_category(another.id, " \x00 ")
 
 
 def test_reset_demo_data_clears_all_tables_and_model(engine, tmp_path) -> None:

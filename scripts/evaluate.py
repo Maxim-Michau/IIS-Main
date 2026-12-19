@@ -4,7 +4,8 @@ from datetime import date
 import logging
 from pathlib import Path
 
-from scripts.simulate_user import run_simulation
+from expense_config.settings import EVALUATION_SEED
+from scripts.simulate_user import run_time_holdout
 
 
 ABLATIONS = (
@@ -16,9 +17,10 @@ ABLATIONS = (
 
 
 def evaluate() -> dict[str, object]:
-    """Run each ablation with and without MCC and compare feedback impact."""
+    """Run time-based held-out ablations with honest per-method measurements."""
     measurements: dict[str, object] = {
         "generated_on": date.today().isoformat(),
+        "seed": EVALUATION_SEED,
         "ablations": {},
         "feedback_comparison": {},
     }
@@ -26,32 +28,43 @@ def evaluate() -> dict[str, object]:
     for stage, label in ABLATIONS:
         for with_mcc in (True, False):
             key = f"{stage}_{'with_mcc' if with_mcc else 'without_mcc'}"
-            measured = run_simulation(
+            measured = run_time_holdout(
                 months=6,
                 pipeline_stage=stage,
                 with_mcc=with_mcc,
-                apply_feedback=True,
+                apply_feedback=False,
             )
             results[key] = measured
             measurements["ablations"][key] = {
                 "label": label,
                 "with_mcc": with_mcc,
+                "training_rows": measured["training_rows"],
+                "heldout_rows": measured["heldout_rows"],
+                "date_start": measured["date_start"],
+                "date_end": measured["date_end"],
+                "split_date": measured["split_date"],
                 **measured,
             }
-    feedback_run = results["context_with_mcc"]
-    no_feedback = run_simulation(
+    no_feedback = results["context_with_mcc"]
+    feedback_run = run_time_holdout(
         months=6,
         pipeline_stage="context",
         with_mcc=True,
-        apply_feedback=False,
+        apply_feedback=True,
     )
     measurements["feedback_comparison"] = {
-        "with_feedback": feedback_run["week_5_plus_accuracy"],
-        "without_feedback": no_feedback["week_5_plus_accuracy"],
+        "with_feedback": feedback_run["overall_accuracy"],
+        "without_feedback": no_feedback["overall_accuracy"],
         "without_feedback_queued_backlog": no_feedback["queued_backlog"],
         "without_feedback_pending_backlog": no_feedback["pending_backlog"],
+        "with_feedback_pending_backlog": feedback_run["pending_backlog"],
+        "with_feedback_queued_backlog": feedback_run["queued_backlog"],
+        "answers_applied": feedback_run["answers_applied"],
+        "feedback_drained": feedback_run["feedback_drained"],
     }
-    measurements["weekly_context_with_mcc"] = feedback_run["weekly"]
+    measurements["date_start"] = feedback_run["date_start"]
+    measurements["date_end"] = feedback_run["date_end"]
+    measurements["split_date"] = feedback_run["split_date"]
     return measurements
 
 
@@ -65,13 +78,16 @@ def render_report(measurements: dict[str, object]) -> str:
         f"{measurements['generated_on']}. The script writes this file directly; "
         "the values are not hand-edited.",
         "",
-        "Each run uses the chronological synthetic dataset, `build_pipeline`, "
-        "the app's `AppService.ingest_all` batch path, and a simulated daily clock. "
-        "Weeks 1-2 show initial-period predictions; weeks 5+ are the held-out "
-        "later-period predictions after online feedback for runs that enable it. "
-        "The optional remote LLM is disabled so results are repeatable and offline.",
+        f"Seed: `{measurements['seed']}`. Transaction dates: "
+        f"`{measurements['date_start']}` through `{measurements['date_end']}`. "
+        f"Training data ends before `{measurements['split_date']}`; held-out "
+        "transactions are scored once and are never ingested into training history, "
+        "rules, or the model. Optional remote LLM calls are disabled.",
         "",
-        "| Pipeline ablation | MCC | Accuracy weeks 1-2 | Accuracy weeks 5+ (held out) | Category questions/week | Queued backlog | Pending backlog |",
+        "Ablation scores below use the no-feedback arm so each pipeline is measured "
+        "before user corrections can promote merchant-specific rules.",
+        "",
+        "| Pipeline ablation | MCC | Training rows | Held-out rows | Overall accuracy | Pending | Queued |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for stage, label in ABLATIONS:
@@ -80,11 +96,28 @@ def render_report(measurements: dict[str, object]) -> str:
             result = ablations[key]
             lines.append(
                 f"| {label} | {'yes' if with_mcc else 'no'} | "
-                f"{result['week_1_2_accuracy']:.2%} | "
-                f"{result['week_5_plus_accuracy']:.2%} | "
-                f"{result['category_questions_per_week']:.2f} | "
-                f"{result['queued_backlog']} | {result['pending_backlog']} |"
+                f"{result['training_rows']} | {result['heldout_rows']} | "
+                f"{result['overall_accuracy']:.2%} | "
+                f"{result['pending_backlog']} | {result['queued_backlog']} |"
             )
+            lines.extend([
+                "",
+                f"**{label} · MCC {'on' if with_mcc else 'off'} method results**",
+                "",
+                "| Method | Held-out transactions | Accuracy |",
+                "|---|---:|---:|",
+            ])
+            for method, method_result in result["per_method"].items():
+                count = method_result["transactions"]
+                accuracy = method_result["accuracy"]
+                rendered_accuracy = (
+                    f"{accuracy:.2%}" if accuracy is not None
+                    else f"Did not fire ({count})"
+                )
+                lines.append(
+                    f"| {method if method != 'LLM' else 'LLM-off'} | "
+                    f"{count} | {rendered_accuracy} |"
+                )
 
     feedback = measurements["feedback_comparison"]
     change = feedback["with_feedback"] - feedback["without_feedback"]
@@ -101,25 +134,14 @@ def render_report(measurements: dict[str, object]) -> str:
         f"On the full cascade with MCC, held-out accuracy was "
         f"{feedback['with_feedback']:.2%} with simulated feedback and "
         f"{feedback['without_feedback']:.2%} without it. Simulated feedback "
-        f"{feedback_outcome} The no-feedback run ended with "
+        f"{feedback_outcome} The feedback run applied "
+        f"{feedback['answers_applied']} training answers and finished with "
+        f"{feedback['with_feedback_pending_backlog']} pending and "
+        f"{feedback['with_feedback_queued_backlog']} queued questions. "
+        f"Feedback queue drained: {feedback['feedback_drained']}. The no-feedback run ended with "
         f"{feedback['without_feedback_queued_backlog']} queued and "
         f"{feedback['without_feedback_pending_backlog']} pending questions.",
-        "",
-        "## Weekly questions and backlog",
-        "",
-        "The following full-cascade/MCC run reports created question counts and "
-        "the end-of-week queue sizes. Category questions/week in the table above "
-        "uses the total number created divided by the reporting weeks.",
-        "",
-        "| Week | Week starting | Category questions | All questions | Queued backlog | Pending backlog |",
-        "|---:|---|---:|---:|---:|---:|",
     ])
-    for week in measurements["weekly_context_with_mcc"]:
-        lines.append(
-            f"| {week['week']} | {week['week_start']} | "
-            f"{week['category_questions']} | {week['all_questions']} | "
-            f"{week['queued_backlog']} | {week['pending_backlog']} |"
-        )
     lines.extend([
         "",
         "Synthetic MCC values use shared and generic codes, with some missing "

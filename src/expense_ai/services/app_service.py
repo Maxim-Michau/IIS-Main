@@ -2,10 +2,12 @@
 
 from datetime import datetime
 import json
+import os
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 from sqlalchemy.engine import Engine
 from expense_ai.models.transaction import Transaction
+from expense_ai.models.categories import normalize_category_name
 from expense_ai.storage.repository import TransactionRepository
 from expense_ai.ai.pipeline import CategorisationPipeline
 from sqlalchemy import select, delete, insert, func
@@ -13,7 +15,9 @@ from sqlalchemy.orm import Session
 from expense_ai.storage.database import (
     activity_log_table, questions_table, budgets_table, insights_table,
     transactions_table, feedback_table, merchant_rules_table,
+    settings_table,
 )
+from expense_config import settings as app_settings
 
 
 class AppService:
@@ -25,14 +29,16 @@ class AppService:
         pipeline: CategorisationPipeline,
         model_path: str | Path | None = None,
         enable_ml_training: bool = True,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         """Initialise service dependencies."""
         self.repository = TransactionRepository(engine)
         self.pipeline = pipeline
         self.model_path = model_path
         self.enable_ml_training = enable_ml_training
+        self.clock = clock or datetime.now
         from expense_ai.ai.clarification import ClarificationEngine
-        self.clarification = ClarificationEngine(engine)
+        self.clarification = ClarificationEngine(engine, clock=self.clock)
         from expense_ai.ai.categorisers.rule import RuleCategoriser
         from expense_ai.ai.categorisers.context import ContextCategoriser
         from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
@@ -43,16 +49,114 @@ class AppService:
                 RecurrenceDetector,
             )):
                 categoriser.engine = engine
+        saved = self.get_persisted_settings()
+        self.configure_clarification(
+            float(saved.get("auto_accept_threshold", app_settings.AUTO_ACCEPT_THRESHOLD)),
+            float(saved.get("ask_threshold", app_settings.ASK_THRESHOLD)),
+            int(saved.get("max_questions_per_day", app_settings.MAX_QUESTIONS_PER_DAY)),
+            persist=False,
+        )
         self.clarification.release_questions()
+        self.llm_enabled = bool(
+            saved.get(
+                "use_llm",
+                str(app_settings.USE_LLM).lower(),
+            ).lower() == "true"
+            and os.getenv("ANTHROPIC_API_KEY")
+        )
+        self.set_llm_enabled(self.llm_enabled, persist=False)
 
     def configure_clarification(self, auto_threshold: float, ask_threshold: float,
-                                max_questions_per_day: int) -> None:
+                                max_questions_per_day: int,
+                                persist: bool = True) -> None:
         """Apply live thresholds to subsequent ingestion."""
-        if auto_threshold <= ask_threshold:
-            raise ValueError("Auto-accept threshold must exceed question threshold.")
+        if not (
+            0 <= ask_threshold < auto_threshold <= 1
+            and type(max_questions_per_day) is int
+            and max_questions_per_day >= 1
+        ):
+            raise ValueError(
+                "Thresholds must satisfy 0 ≤ ask < auto ≤ 1 and the daily cap must be at least 1."
+            )
         self.clarification.auto_threshold = auto_threshold
         self.clarification.ask_threshold = ask_threshold
         self.clarification.max_questions_per_day = max_questions_per_day
+        if persist:
+            self._save_settings({
+                "auto_accept_threshold": str(auto_threshold),
+                "ask_threshold": str(ask_threshold),
+                "max_questions_per_day": str(max_questions_per_day),
+            })
+
+    def get_persisted_settings(self) -> dict[str, str]:
+        """Return persisted application settings as key/value strings."""
+        with Session(self.repository.engine) as session:
+            rows = session.execute(select(settings_table)).mappings().all()
+        return {str(row["key"]): str(row["value"]) for row in rows}
+
+    def reset_settings_defaults(self) -> None:
+        """Restore persisted clarification thresholds to configured defaults."""
+        self.configure_clarification(
+            app_settings.AUTO_ACCEPT_THRESHOLD,
+            app_settings.ASK_THRESHOLD,
+            app_settings.MAX_QUESTIONS_PER_DAY,
+        )
+
+    def set_llm_enabled(self, enabled: bool, persist: bool = True) -> None:
+        """Enable optional LLM use only while an API key is configured."""
+        from expense_ai.ai.categorisers.llm import LLMCategoriser
+
+        if enabled and not os.getenv("ANTHROPIC_API_KEY"):
+            raise ValueError("An Anthropic API key is required to enable the LLM.")
+        llm = next(
+            (item for item in self.pipeline.categorisers
+             if isinstance(item, LLMCategoriser)),
+            None,
+        )
+        if enabled:
+            if llm is None:
+                llm = LLMCategoriser(enabled=True)
+                self.pipeline.categorisers.append(llm)
+            else:
+                llm.enabled = True
+        elif llm is not None:
+            llm.enabled = False
+        self.llm_enabled = enabled
+        if persist:
+            self._save_settings({"use_llm": str(enabled).lower()})
+
+    def test_llm_connection(self) -> None:
+        """Make one minimal optional-provider request without exposing its key."""
+        from expense_ai.ai.categorisers.llm import (
+            LLMCategoriser, LLMConnectionError,
+        )
+
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise ValueError("Add ANTHROPIC_API_KEY to the local environment first.")
+        llm = next(
+            (item for item in self.pipeline.categorisers
+             if isinstance(item, LLMCategoriser)),
+            LLMCategoriser(enabled=True),
+        )
+        try:
+            llm.test_connection()
+        except Exception as error:
+            raise LLMConnectionError("The provider connection test failed.") from error
+
+    def _save_settings(self, values: dict[str, str]) -> None:
+        """Persist a small group of application key/value settings."""
+        with Session(self.repository.engine) as session:
+            for key, value in values.items():
+                result = session.execute(
+                    settings_table.update().where(
+                        settings_table.c.key == key
+                    ).values(value=value)
+                )
+                if result.rowcount == 0:
+                    session.execute(settings_table.insert().values(
+                        key=key, value=value,
+                    ))
+            session.commit()
 
     def ingest(
         self, transaction: Transaction, release_questions: bool = True
@@ -222,6 +326,14 @@ class AppService:
             )).mappings().all()
         return [dict(row) for row in rows]
 
+    def get_handled_insights(self) -> list[dict[str, object]]:
+        """Return accepted and dismissed insights for review or restoration."""
+        with Session(self.repository.engine) as session:
+            rows = session.execute(select(insights_table).where(
+                insights_table.c.status.in_(("ACCEPTED", "DISMISSED"))
+            ).order_by(insights_table.c.id.desc())).mappings().all()
+        return [dict(row) for row in rows]
+
     def answer_question(self, question_id: int, answer: str) -> str | None:
         """Apply one answer to all pending questions of that type for the merchant."""
         with Session(self.repository.engine) as session:
@@ -261,7 +373,9 @@ class AppService:
                     )
                 ).all()
         if is_category:
-            category = answer.strip()
+            category = normalize_category_name(
+                answer, (item.category for item in self.get_transactions())
+            )
             if not category:
                 raise ValueError("Category cannot be empty")
             return self._apply_category_answer(
@@ -299,7 +413,9 @@ class AppService:
 
     def correct_category(self, transaction_id: int, category: str) -> str:
         """Apply a manual correction through the same learning path as Inbox answers."""
-        selected = category.strip()
+        selected = normalize_category_name(
+            category, (item.category for item in self.get_transactions())
+        )
         if not selected:
             raise ValueError("Category cannot be empty")
         return self._apply_category_answer(transaction_id, selected)
@@ -313,7 +429,7 @@ class AppService:
         transaction = self.repository.get(transaction_id)
         if transaction is None:
             raise ValueError(f"Transaction {transaction_id} does not exist")
-        now = datetime.now()
+        now = self.clock()
         with Session(self.repository.engine) as session:
             merchant_rows = session.execute(select(transactions_table).where(
                 transactions_table.c.merchant_clean == transaction.merchant_clean
@@ -383,7 +499,7 @@ class AppService:
                 ).values(status="ANSWERED", answer=category, answered_at=now))
             session.commit()
 
-        learner = FeedbackLearner(self.repository.engine)
+        learner = FeedbackLearner(self.repository.engine, clock=self.clock)
         learner.record_answer(
             transaction, transaction.category, category, explicit=True
         )
@@ -435,7 +551,7 @@ class AppService:
                     json.dumps(previous_state, default=lambda value: value.isoformat())
                     if previous_state is not None else None
                 ),
-                created_at=datetime.now(),
+                created_at=self.clock(),
             ))
             session.commit()
 
@@ -504,7 +620,9 @@ class AppService:
                 activity_log_table.c.id == action["id"]
             ).values(event_type="CATEGORY_ANSWER_UNDONE"))
             session.commit()
-        FeedbackLearner(self.repository.engine).undo_correction(
+        FeedbackLearner(
+            self.repository.engine, clock=self.clock
+        ).undo_correction(
             transaction,
             str(next(
                 row["category"] for row in previous["transactions"]
@@ -538,43 +656,86 @@ class AppService:
     def train_ml_if_ready(self) -> bool:
         """Train the service ML categoriser once enough labelled rows exist."""
         from expense_ai.ai.categorisers.ml import MLCategoriser
+        from expense_config.settings import (
+            AUTO_ACCEPT_THRESHOLD,
+            ML_LEARNED_SAMPLE_WEIGHT,
+            ML_RULE_SAMPLE_WEIGHT,
+            ML_USER_SAMPLE_WEIGHT,
+        )
+
         if not self.enable_ml_training:
             return False
         ml = next((item for item in self.pipeline.categorisers
                    if item.__class__.__name__ == "MLCategoriser"), None)
         if ml is None:
             ml = MLCategoriser(self.model_path) if self.model_path else MLCategoriser()
-        labelled: list[Transaction] = []
+        labelled: dict[tuple[str, str], tuple[Transaction, float]] = {}
+
+        def add_training_example(
+            transaction: Transaction, category: str, weight: float
+        ) -> None:
+            if category == "Other":
+                return
+            merchant = (
+                transaction.merchant_clean or transaction.merchant_raw
+            ).casefold().strip()
+            key = (merchant, category)
+            current = labelled.get(key)
+            if current is None or weight > current[1]:
+                transaction.category = category
+                labelled[key] = (transaction, weight)
+
         with Session(self.repository.engine) as session:
             from expense_ai.storage.database import feedback_table
             feedback = session.execute(select(feedback_table)).mappings().all()
         for row in feedback:
             transaction = self.repository.get(row["transaction_id"])
             if transaction:
-                transaction.category = row["chosen_category"]
-                labelled.append(transaction)
+                add_training_example(
+                    transaction, str(row["chosen_category"]), ML_USER_SAMPLE_WEIGHT
+                )
         for item in self.get_transactions():
-            if item.method == "RULE" and item.confidence_score >= 0.85:
-                labelled.append(item)
-        labelled = [item for item in labelled if item.category != "Other"]
-        deduplicated: dict[tuple[str, str], Transaction] = {}
-        for item in labelled:
-            merchant = (item.merchant_clean or item.merchant_raw).casefold().strip()
-            deduplicated.setdefault((merchant, item.category), item)
-        labelled = list(deduplicated.values())
+            if (
+                item.method == "USER"
+                and item.status in {"CONFIRMED", "CORRECTED"}
+            ):
+                add_training_example(
+                    item, item.category, ML_USER_SAMPLE_WEIGHT
+                )
+            elif item.method == "LEARNED":
+                add_training_example(
+                    item, item.category, ML_LEARNED_SAMPLE_WEIGHT
+                )
+            elif (
+                item.method == "RULE"
+                and item.confidence_score >= AUTO_ACCEPT_THRESHOLD
+            ):
+                add_training_example(item, item.category, ML_RULE_SAMPLE_WEIGHT)
+        examples = list(labelled.values())
+        labelled_transactions = [item for item, _ in examples]
+        sample_weights = [weight for _, weight in examples]
         category_counts: dict[str, int] = {}
-        for item in labelled:
+        for item in labelled_transactions:
             category_counts[item.category] = category_counts.get(item.category, 0) + 1
-        labelled = [
-            item for item in labelled if category_counts[item.category] >= 2
+        retained = [
+            (item, weight) for item, weight in zip(
+                labelled_transactions, sample_weights
+            )
+            if category_counts[item.category] >= 2
         ]
-        if len(labelled) < 10 or len({item.category for item in labelled}) < 2:
+        labelled_transactions = [item for item, _ in retained]
+        sample_weights = [weight for _, weight in retained]
+        if (
+            len(labelled_transactions) < 10
+            or len({item.category for item in labelled_transactions}) < 2
+        ):
             return False
         ml.train(
-            [item.merchant_clean or item.merchant_raw for item in labelled],
-            [item.category for item in labelled],
-            [item.amount for item in labelled],
-            [item.timestamp.hour for item in labelled],
+            [item.merchant_clean or item.merchant_raw for item in labelled_transactions],
+            [item.category for item in labelled_transactions],
+            [item.amount for item in labelled_transactions],
+            [item.timestamp.hour for item in labelled_transactions],
+            sample_weight=sample_weights,
         )
         if not ml.is_trained():
             return False

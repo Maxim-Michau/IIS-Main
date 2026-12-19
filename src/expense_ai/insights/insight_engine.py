@@ -8,7 +8,15 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import insights_table
-from expense_config.settings import TAKEAWAY_ORDERS_REDUCED_PER_WEEK, WEEKS_PER_MONTH_ESTIMATE
+from expense_config.settings import (
+    CONTROLLABLE_CATEGORIES,
+    FORTNIGHTS_PER_YEAR,
+    MONTHS_PER_YEAR,
+    SAVINGS_REDUCTION_RATE,
+    TAKEAWAY_ORDERS_REDUCED_PER_WEEK,
+    WEEKS_PER_YEAR,
+    WEEKS_PER_MONTH_ESTIMATE,
+)
 
 
 def monthly_category_spending(
@@ -111,10 +119,46 @@ class InsightEngine:
         )
 
     def savings_suggestions(self, transactions: list[Transaction]) -> list[dict[str, object]]:
-        """Create concrete takeaway and subscription suggestions."""
+        """Create data-backed suggestions for controllable spending categories."""
         frame = self.frame(transactions)
         suggestions: list[dict[str, object]] = []
         if not frame.empty:
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"])
+            frame["period"] = frame["timestamp"].dt.to_period("M")
+            for category in CONTROLLABLE_CATEGORIES:
+                category_rows = frame[frame["category"] == category]
+                if category_rows.empty:
+                    continue
+                monthly = category_rows.groupby("period")["amount"].sum().sort_index()
+                observed_months = len(monthly)
+                average_monthly_spend = float(monthly.mean())
+                latest = float(monthly.iloc[-1])
+                previous = float(monthly.iloc[-2]) if observed_months > 1 else None
+                trend = (
+                    "no previous month to compare"
+                    if previous is None
+                    else f"£{latest - previous:+.2f} versus the previous observed month"
+                )
+                count = len(category_rows)
+                if category == "Takeaways":
+                    continue
+                saving = average_monthly_spend * SAVINGS_REDUCTION_RATE
+                suggestions.append({
+                    "title": f"Review {category} spending",
+                    "category": category,
+                    "monthly_spend": round(average_monthly_spend, 2),
+                    "transaction_count": count,
+                    "trend": trend,
+                    "explanation": (
+                        f"Consider reducing {category} by "
+                        f"{SAVINGS_REDUCTION_RATE:.0%}. You spend an average of "
+                        f"£{average_monthly_spend:.2f} per observed month across "
+                        f"{observed_months} months and {count} transactions; "
+                        f"the latest month is {trend}. This could save about "
+                        f"£{saving:.2f} per month."
+                    ),
+                    "estimated_monthly_saving": round(saving, 2),
+                })
             takeaway_rows = frame[frame["category"] == "Takeaways"]
             total_spend = float(takeaway_rows["amount"].sum())
             months = takeaway_rows["timestamp"].map(
@@ -128,11 +172,24 @@ class InsightEngine:
                     TAKEAWAY_ORDERS_REDUCED_PER_WEEK * WEEKS_PER_MONTH_ESTIMATE
                 )
                 saving = orders_reduced * average_order_value
+                monthly = takeaway_rows.groupby("period")["amount"].sum().sort_index()
+                latest = float(monthly.iloc[-1])
+                previous = float(monthly.iloc[-2]) if months > 1 else None
+                trend = (
+                    "no previous month to compare"
+                    if previous is None
+                    else f"£{latest - previous:+.2f} versus the previous observed month"
+                )
                 suggestions.append({
                     "title": "Cut two takeaway orders",
+                    "category": "Takeaways",
+                    "monthly_spend": round(average_monthly_spend, 2),
+                    "transaction_count": order_count,
+                    "trend": trend,
                     "explanation": (
                         f"Average takeaway spend is £{average_monthly_spend:.2f} per "
-                        f"observed month across {months} months. Average order value "
+                        f"observed month across {months} months ({order_count} orders; "
+                        f"latest month {trend}). Average order value "
                         f"is £{average_order_value:.2f} across {order_count} orders. "
                         f"Formula: {TAKEAWAY_ORDERS_REDUCED_PER_WEEK} fewer orders/week "
                         f"× {WEEKS_PER_MONTH_ESTIMATE} weeks/month = {orders_reduced} "
@@ -141,7 +198,11 @@ class InsightEngine:
                     ),
                     "estimated_monthly_saving": round(saving, 2),
                 })
-        return suggestions
+        return sorted(
+            suggestions,
+            key=lambda item: float(item["monthly_spend"]),
+            reverse=True,
+        )
 
     def subscription_suggestions(self, transactions: list[Transaction]) -> list[str]:
         """Detect merchants repeated in at least three months."""
@@ -156,6 +217,36 @@ class InsightEngine:
             for merchant, history in grouped.items()
             if detector.detect(history[-1], history).is_recurring
         ]
+
+    def subscription_costs(
+        self, transactions: list[Transaction]
+    ) -> list[dict[str, object]]:
+        """Estimate monthly and yearly costs for detected subscriptions."""
+        from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
+
+        grouped: dict[str, list[Transaction]] = {}
+        for transaction in transactions:
+            grouped.setdefault(transaction.merchant_clean, []).append(transaction)
+        detector = RecurrenceDetector(self.engine)
+        annual_intervals = {
+            "weekly": WEEKS_PER_YEAR,
+            "fortnightly": FORTNIGHTS_PER_YEAR,
+            "monthly": MONTHS_PER_YEAR,
+        }
+        results = []
+        for merchant, history in grouped.items():
+            result = detector.detect(history[-1], history)
+            if not result.is_recurring or not result.interval or result.typical_amount is None:
+                continue
+            yearly = result.typical_amount * annual_intervals[result.interval]
+            monthly = yearly / MONTHS_PER_YEAR
+            results.append({
+                "merchant": merchant,
+                "interval": result.interval,
+                "monthly_cost": round(monthly, 2),
+                "yearly_cost": round(yearly, 2),
+            })
+        return results
 
     def store_actions(self, title: str, explanation: str,
                       estimated_monthly_saving: float) -> int | None:
@@ -188,8 +279,8 @@ class InsightEngine:
         """Accept or dismiss a stored insight."""
         if self.engine is None:
             return
-        if status not in {"ACCEPTED", "DISMISSED"}:
-            raise ValueError("Status must be ACCEPTED or DISMISSED")
+        if status not in {"PENDING", "ACCEPTED", "DISMISSED"}:
+            raise ValueError("Status must be PENDING, ACCEPTED or DISMISSED")
         with Session(self.engine) as session:
             session.execute(update(insights_table).where(
                 insights_table.c.id == insight_id

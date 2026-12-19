@@ -10,6 +10,15 @@ from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import questions_table
 from scripts.simulate_user import simulated_answer
 from scripts.simulate_user import run_simulation
+from scripts.simulate_user import run_time_holdout
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.ai.categorisers.context import ContextCategoriser
+from expense_ai.ai.categorisers.rule import RuleCategoriser
+from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
+from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
+from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.models.transaction import Transaction
+from expense_ai.sources.synthetic import SyntheticBankSource
 
 
 def test_simulated_user_answers_only_matching_question_types() -> None:
@@ -20,7 +29,7 @@ def test_simulated_user_answers_only_matching_question_types() -> None:
     assert simulated_answer("CATEGORY", transaction, "Groceries") == "Groceries"
     assert simulated_answer("LOCATION", transaction, "Groceries") == "Birmingham"
     assert simulated_answer("RECURRING", transaction, "Groceries") == "No"
-    assert simulated_answer("EXTRA_INFO", transaction, "Groceries") is None
+    assert simulated_answer("EXTRA_INFO", transaction, "Groceries") == "One-off"
 
 
 def test_daily_cap_counts_answered_questions(engine) -> None:
@@ -65,3 +74,85 @@ def test_simulation_uses_weekly_holdout_metrics_and_queue() -> None:
     assert measured["category_questions_per_week"] >= 0.0
     assert measured["daily_question_cap"] == 5
     assert measured["queued_backlog"] >= 0
+
+
+def test_mcc_ablation_changes_a_crafted_prediction() -> None:
+    """Removing MCC changes a prediction when no merchant rule is available."""
+    transaction = Transaction(
+        None, datetime(2026, 6, 1, 12), 14.0, "UNKNOWN CAFE", "Unknown Cafe",
+        "Birmingham", mcc="5812",
+    )
+    with_mcc = CategorisationPipeline([
+        RuleCategoriser(), ContextCategoriser(),
+    ]).categorise(transaction)
+    transaction.mcc = None
+    without_mcc = CategorisationPipeline([
+        RuleCategoriser(), ContextCategoriser(),
+    ]).categorise(transaction)
+
+    assert with_mcc.category == "Eating Out"
+    assert without_mcc.category == "Other"
+
+
+def test_pipeline_short_circuit_matches_full_synthetic_cascade() -> None:
+    """Skipping DB-backed signals after decisive rules preserves categories."""
+    class FullCascadeProxy(Categoriser):
+        def __init__(self, delegate):
+            self.delegate = delegate
+
+        def categorise(self, transaction):
+            return self.delegate.categorise(transaction)
+
+    transactions = list(SyntheticBankSource(
+        seed=7, months=2, end_date=date(2026, 6, 30)
+    ).fetch_transactions())
+    actual = CategorisationPipeline([
+        RuleCategoriser(),
+        FuzzyMerchantCategoriser(),
+        ContextCategoriser(),
+        RecurrenceDetector(),
+    ])
+    reference = CategorisationPipeline([
+        RuleCategoriser(),
+        FuzzyMerchantCategoriser(),
+        FullCascadeProxy(ContextCategoriser()),
+        FullCascadeProxy(RecurrenceDetector()),
+    ])
+
+    actual_categories = [
+        actual.categorise(transaction).category for transaction in transactions
+    ]
+    reference_categories = [
+        reference.categorise(transaction).category for transaction in transactions
+    ]
+
+    assert actual_categories == reference_categories
+
+
+def test_time_holdout_has_no_leakage_and_feedback_drains() -> None:
+    """Held-out IDs never enter training, while simulated answers drain its queue."""
+    measured = run_time_holdout(
+        months=2,
+        end_date=date(2026, 6, 30),
+        pipeline_stage="context",
+        apply_feedback=True,
+    )
+    training_ids = set(measured["training_input_ids"])
+    heldout_ids = set(measured["heldout_transaction_ids"])
+    answer_ids = set(measured["learned_rule_transaction_ids"])
+    answer_rules = set(measured["training_answer_rules"])
+    learned_rules = {
+        (rule["pattern"], rule["category"])
+        for rule in measured["learned_rules"]
+        if rule["origin"] == "LEARNED"
+    }
+
+    assert training_ids.isdisjoint(heldout_ids)
+    assert answer_ids <= training_ids
+    assert learned_rules <= answer_rules
+    assert measured["answers_applied"] > 0
+    assert measured["feedback_drained"] is True
+    assert measured["pending_backlog"] == 0
+    assert measured["queued_backlog"] == 0
+    assert measured["heldout_rows"] > 0
+    assert "RULE" in measured["per_method"]
