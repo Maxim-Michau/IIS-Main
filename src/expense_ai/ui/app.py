@@ -17,6 +17,7 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 inject_css()
+st.session_state.setdefault("data_version", 0)
 
 service = safe_call("Starting the application", get_service)
 if service is SAFE_CALL_FAILED:
@@ -85,6 +86,9 @@ if not transactions:
                 safe_call("Training the model", service.train_ml_if_ready)
                 status.update(label="Queueing inbox questions")
                 status.update(label="Demo data is ready", state="complete")
+            from expense_ai.ui.cache import invalidate_data_cache
+
+            invalidate_data_cache()
             flash(f"Loaded {len(ingested)} synthetic transactions.")
             st.rerun()
 else:

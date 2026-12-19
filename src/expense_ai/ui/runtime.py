@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import streamlit as st
 
+from expense_ai.ui.cache import current_data_version
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 from expense_ai.ui.flash import show_flash
 from expense_config import settings
@@ -21,6 +22,7 @@ def get_service() -> AppService:
 
 def render_page(render_view: Callable[[AppService], None]) -> None:
     """Render one routed view with shared startup and flash-message handling."""
+    st.session_state.setdefault("data_version", current_data_version())
     show_flash()
     service = safe_call("Starting the application", get_service)
     if service is not SAFE_CALL_FAILED:

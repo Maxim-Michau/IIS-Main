@@ -4,6 +4,7 @@ import calendar
 from datetime import datetime
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from expense_ai.insights.insight_engine import (
     InsightEngine,
@@ -17,7 +18,9 @@ from expense_ai.ui.components import (
     safe_call,
     status_progress,
 )
+from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.flash import flash
+from expense_ai.ui.flash import show_flash
 from expense_ai.ui.month_selector import (
     current_month_is_partial,
     select_data_month,
@@ -84,19 +87,14 @@ def render(service: object) -> None:
             )
         if result is SAFE_CALL_FAILED:
             return
+        invalidate_data_cache()
         applied = "every month" if budget_month == "default" else budget_month
         flash(f"Saved {format_gbp(limit)} for {category} ({applied}).")
         st.rerun()
 
     budgets = safe_call("Loading budgets", service.get_budgets, month) or {}
     _render_budget_cards(service, transactions, budgets, month, now)
-    safe_call(
-        "Calculating spending insights",
-        _render_insights,
-        service,
-        transactions,
-        month,
-    )
+    _render_insights(service, transactions, month)
 
 
 def _sync_budget_limit(source: str, target: str) -> None:
@@ -204,6 +202,7 @@ def _edit_budget_dialog(
                     float(new_limit),
                 )
             if result is not SAFE_CALL_FAILED:
+                invalidate_data_cache()
                 flash(f"Updated {category} to {format_gbp(new_limit)}.")
                 st.rerun()
     dialog()
@@ -231,15 +230,18 @@ def _delete_budget_dialog(
                     "Deleting the budget", service.delete_budget, budget_id
                 )
             if result:
+                invalidate_data_cache()
                 flash(f"Deleted the {category} budget.", "info")
                 st.rerun()
     dialog()
 
 
+@st.fragment
 def _render_insights(
     service: object, transactions: list[Transaction], month: str
 ) -> None:
     """Generate unique data-backed suggestions with reversible decisions."""
+    show_flash()
     budgets = safe_call("Loading budgets", service.get_budgets, month) or {}
     engine = InsightEngine(
         budgets,
@@ -271,8 +273,9 @@ def _render_insights(
                         "ACCEPTED",
                     )
                 if result is not SAFE_CALL_FAILED:
+                    invalidate_data_cache()
                     flash("Insight saved to Handled.")
-                    st.rerun()
+                    _rerun_fragment()
             if dismiss.button("Dismiss", key=f"dismiss-insight-{insight['id']}"):
                 with st.spinner("Dismissing this insight…"):
                     result = safe_call(
@@ -282,8 +285,9 @@ def _render_insights(
                         "DISMISSED",
                     )
                 if result is not SAFE_CALL_FAILED:
+                    invalidate_data_cache()
                     flash("Insight dismissed.", "info")
-                    st.rerun()
+                    _rerun_fragment()
     with st.expander("Handled", expanded=False):
         handled = safe_call(
             "Loading handled insights", service.get_handled_insights
@@ -302,8 +306,9 @@ def _render_insights(
                         "PENDING",
                     )
                 if result is not SAFE_CALL_FAILED:
+                    invalidate_data_cache()
                     flash("Insight returned to your list.", "info")
-                    st.rerun()
+                    _rerun_fragment()
 
 
 def _generated_insights(
@@ -343,3 +348,11 @@ def _generated_insights(
         for item in engine.savings_suggestions(transactions)
     )
     return cards
+
+
+def _rerun_fragment() -> None:
+    """Prefer a fragment update, falling back when no fragment rerun is active."""
+    try:
+        st.rerun(scope="fragment")
+    except StreamlitAPIException:
+        st.rerun()

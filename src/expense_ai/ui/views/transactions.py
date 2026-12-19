@@ -6,6 +6,12 @@ import pandas as pd
 import streamlit as st
 
 from expense_ai.models.categories import DEFAULT_CATEGORIES
+from expense_ai.ui.cache import (
+    cached_transaction_frame,
+    current_data_version,
+    invalidate_data_cache,
+    transaction_records,
+)
 from expense_ai.ui.components import (
     SAFE_CALL_FAILED,
     confidence_meter,
@@ -53,23 +59,24 @@ def render(service: object) -> None:
     if not transactions:
         st.info("No transactions yet.")
         return
-    frame = pd.DataFrame([
-        {
-            "id": item.id,
-            "Date": item.timestamp,
-            "Merchant": item.merchant_clean,
-            "Amount": item.amount,
-            "Category": item.category,
-            "Method": METHOD_LABELS.get(
-                str(item.method or "").upper(), "Other"
-            ),
-            "Confidence": float(item.confidence_score or 0),
-            "Status": STATUS_LABELS.get(item.status, item.status.title()),
-            "Location": item.location or "Unknown",
-            "mcc": item.mcc,
-        }
-        for item in transactions
-    ])
+    frame = cached_transaction_frame(
+        transaction_records(transactions), current_data_version()
+    ).rename(columns={
+        "timestamp": "Date",
+        "merchant_clean": "Merchant",
+        "amount": "Amount",
+        "category": "Category",
+        "confidence_score": "Confidence",
+        "status": "Status",
+        "location": "Location",
+    })
+    frame["Method"] = frame["method"].map(
+        lambda value: METHOD_LABELS.get(str(value or "").upper(), "Other")
+    )
+    frame["Status"] = frame["Status"].map(
+        lambda value: STATUS_LABELS.get(value, value.title())
+    )
+    frame["Location"] = frame["Location"].fillna("Unknown")
     filtered = _filter_transactions(frame)
     if filtered is None:
         return
@@ -283,6 +290,7 @@ def _render_correction(
                 apply_to_merchant,
             )
         if result is not SAFE_CALL_FAILED:
+            invalidate_data_cache()
             flash(str(result))
             st.rerun()
     history = safe_call(
@@ -311,6 +319,7 @@ def _render_correction(
                 int(selected_id),
             )
         if undone:
+            invalidate_data_cache()
             flash("Correction undone.", "info")
             st.rerun()
         else:

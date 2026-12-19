@@ -9,6 +9,7 @@ import pandas as pd
 import streamlit as st
 
 from expense_ai.ui.components import SAFE_CALL_FAILED, format_gbp, safe_call
+from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.flash import flash
 from expense_config import settings as app_settings
 from expense_config.settings import (
@@ -83,23 +84,29 @@ def _render_ai_settings(service: object) -> None:
     if not valid:
         st.error("Set the question threshold below the auto-accept threshold.")
     if st.button("Save AI behaviour", type="primary", disabled=not (valid and changed)):
-        if safe_call(
-            "Saving AI behaviour",
-            service.configure_clarification,
-            auto,
-            ask,
-            cap,
-        ) is not SAFE_CALL_FAILED:
+        with st.spinner("Saving AI behaviour…"):
+            result = safe_call(
+                "Saving AI behaviour",
+                service.configure_clarification,
+                auto,
+                ask,
+                cap,
+            )
+        if result is not SAFE_CALL_FAILED:
+            invalidate_data_cache()
             flash("AI behaviour settings saved.")
             st.rerun()
     if st.button("Reset to defaults", disabled=not changed):
-        if safe_call(
-            "Resetting settings", service.reset_settings_defaults
-        ) is SAFE_CALL_FAILED:
+        with st.spinner("Resetting settings…"):
+            result = safe_call(
+                "Resetting settings", service.reset_settings_defaults
+            )
+        if result is SAFE_CALL_FAILED:
             return
         st.session_state[auto_key] = app_settings.AUTO_ACCEPT_THRESHOLD
         st.session_state[ask_key] = app_settings.ASK_THRESHOLD
         st.session_state[cap_key] = app_settings.MAX_QUESTIONS_PER_DAY
+        invalidate_data_cache()
         flash("AI behaviour reset to defaults.")
         st.rerun()
     st.caption(
@@ -122,17 +129,22 @@ def _render_ai_settings(service: object) -> None:
     if not llm_ready:
         st.info("The offline advisor remains available without an API key.")
     elif llm_enabled != service.llm_enabled:
-        if safe_call(
-            "Saving the LLM setting", service.set_llm_enabled, llm_enabled
-        ) is not SAFE_CALL_FAILED:
+        with st.spinner("Updating the optional LLM setting…"):
+            result = safe_call(
+                "Saving the LLM setting", service.set_llm_enabled, llm_enabled
+            )
+        if result is not SAFE_CALL_FAILED:
+            invalidate_data_cache()
             flash("LLM setting saved.")
     if llm_ready and st.button(
         "Test connection",
         help="Sends one minimal request and never displays or logs the API key.",
     ):
-        if safe_call(
-            "Testing the LLM connection", service.test_llm_connection
-        ) is not SAFE_CALL_FAILED:
+        with st.spinner("Testing the connection…"):
+            result = safe_call(
+                "Testing the LLM connection", service.test_llm_connection
+            )
+        if result is not SAFE_CALL_FAILED:
             flash("Connection successful.")
 
 
@@ -192,6 +204,7 @@ def _render_data_settings(service: object) -> None:
                 service, count, scenario,
             )
         if ingested is not SAFE_CALL_FAILED:
+            invalidate_data_cache()
             flash(f"Added {len(ingested)} synthetic transactions.")
             st.rerun()
     if st.button("Review questions in Inbox"):
@@ -325,6 +338,7 @@ def _reset_confirmation(service: object, regenerate: bool) -> None:
                     if demo is SAFE_CALL_FAILED:
                         return
             st.session_state.pop("reset_confirmation", None)
+            invalidate_data_cache()
             st.cache_resource.clear()
             flash(
                 "Synthetic demo data regenerated."
@@ -370,6 +384,7 @@ def _render_model_settings(service: object) -> None:
             trained = safe_call("Training the model", service.train_ml_if_ready)
         if trained is not SAFE_CALL_FAILED:
             if trained:
+                invalidate_data_cache()
                 flash("Model retrained.")
             else:
                 st.info("There is not enough labelled data to train the model yet.")

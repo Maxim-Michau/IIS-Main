@@ -6,6 +6,7 @@ import streamlit as st
 
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.models.categories import DEFAULT_CATEGORIES
+from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.components import (
     SAFE_CALL_FAILED,
     confidence_meter,
@@ -64,10 +65,12 @@ def render(service: object) -> None:
         f"Release next batch · {queued_count} queued",
         help="Show the next group without changing the saved daily question cap.",
     ):
-        released = safe_call(
-            "Releasing queued questions", service.release_next_question_batch
-        )
+        with st.spinner("Releasing queued questions…"):
+            released = safe_call(
+                "Releasing queued questions", service.release_next_question_batch
+            )
         if released is not SAFE_CALL_FAILED:
+            invalidate_data_cache()
             flash(f"Released {released} questions.")
             st.rerun()
 
@@ -226,6 +229,7 @@ def _render_merchant(
                         question_id,
                     )
                 if result:
+                    invalidate_data_cache()
                     flash(
                         f"Question snoozed for {INBOX_SNOOZE_HOURS} hours.",
                         "info",
@@ -352,6 +356,7 @@ def _answer(
     if result is None:
         st.info("This question is no longer available.")
         return
+    invalidate_data_cache()
     flash(result)
     if undoable:
         st.session_state["inbox_undo"] = {
@@ -369,7 +374,12 @@ def _render_recent_undo(service: object) -> None:
         return
     st.info(undo["message"])
     if st.button("Undo answer", key="inbox-undo-recent"):
-        if safe_call("Undoing your answer", service.undo_category_change):
+        with st.spinner("Undoing your answer…"):
+            undone = safe_call(
+                "Undoing your answer", service.undo_category_change
+            )
+        if undone:
+            invalidate_data_cache()
             st.session_state.pop("inbox_undo", None)
             flash("Your last category answer was undone.", "info")
             st.rerun()
@@ -404,4 +414,6 @@ def _simulate_transactions(service: object) -> list[object]:
             end_date=service.clock(),
         ).fetch_transactions()
     )
-    return service.ingest_all(transactions[:INBOX_PAGE_SIZE])
+    ingested = service.ingest_all(transactions[:INBOX_PAGE_SIZE])
+    invalidate_data_cache()
+    return ingested

@@ -7,6 +7,11 @@ import plotly.express as px
 import streamlit as st
 
 from expense_ai.insights.insight_engine import InsightEngine
+from expense_ai.ui.cache import (
+    cached_transaction_frame,
+    current_data_version,
+    transaction_records,
+)
 from expense_ai.ui.components import (
     empty_state,
     format_gbp,
@@ -53,18 +58,16 @@ def render(service: object) -> None:
         )
         return
 
-    frame = pd.DataFrame(
-        [
-            {
-                "timestamp": transaction.timestamp,
-                "amount": transaction.amount,
-                "category": transaction.category,
-                "merchant": transaction.merchant_clean,
-                "location": transaction.location or "Unknown",
-            }
-            for transaction in transactions
-        ]
+    frame = cached_transaction_frame(
+        transaction_records(transactions), current_data_version()
     )
+    frame = frame.rename(columns={
+        "merchant_clean": "merchant",
+    })
+    frame["location"] = frame["location"].fillna("Unknown")
+    frame = frame[
+        ["timestamp", "amount", "category", "merchant", "location"]
+    ].copy()
     frame["timestamp"] = pd.to_datetime(frame["timestamp"])
     now = service.clock()
     _render_kpis(service, transactions, frame, now)

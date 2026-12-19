@@ -260,3 +260,29 @@ def test_settings_simulation_uses_synthetic_source_and_selected_count(
     assert len(added) == 4
     assert all(item.source == "SYNTHETIC" for item in added)
     assert not app.exception
+
+
+def test_budget_insight_can_be_handled_and_undone_in_fragment(
+    seeded_app_database,
+) -> None:
+    """Insight accept/undo updates only its fragment and preserves handled rows."""
+    service, _ = seeded_app_database
+    service.repository.add(Transaction(
+        None, datetime(2026, 11, 12), 40.0,
+        "PAYPAL *JDSPORTS", "JD Sports", "Birmingham",
+        category="Shopping", status="CONFIRMED",
+    ))
+    app = AppTest.from_file(f"{PAGE_PATH}/budgets.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Accept").click().run(
+        timeout=30
+    )
+
+    handled = service.get_handled_insights()
+    assert handled
+    assert not app.exception
+    next(button for button in app.button if button.label == "Undo").click().run(
+        timeout=30
+    )
+    assert not service.get_handled_insights()
+    assert service.get_pending_insights()
+    assert not app.exception

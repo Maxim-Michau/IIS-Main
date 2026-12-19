@@ -60,7 +60,7 @@ def render_budget_progress(
         ratio = spent / limit
         st.progress(min(1.0, ratio), text=f"{ratio:.0%} used")
         if spent >= limit:
-            st.error(f"GBP {spent - limit:.2f} over budget.")
+            st.error(f"{format_gbp(spent - limit)} over budget.")
         elif ratio >= BUDGET_WARNING_THRESHOLD:
             st.warning(
                 f"{format_gbp(limit - spent)} remaining; budget is at least "
