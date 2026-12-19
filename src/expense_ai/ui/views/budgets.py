@@ -5,6 +5,7 @@ import streamlit as st
 from expense_ai.insights.insight_engine import InsightEngine
 from expense_ai.models.transaction import Transaction
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.flash import flash
 
 
 DEFAULT_CATEGORIES = [
@@ -29,10 +30,6 @@ def render(service: object) -> None:
     categories = sorted(
         set(DEFAULT_CATEGORIES) | {item.category for item in transactions}
     )
-    message = st.session_state.pop("budget_message", None)
-    if message:
-        st.success(message)
-
     st.subheader("Add or update a budget")
     with st.form("add-budget-form"):
         category = st.selectbox("Category", categories, key="budget_category")
@@ -52,9 +49,7 @@ def render(service: object) -> None:
         ) is SAFE_CALL_FAILED:
             return
         applied = "every month" if budget_month == "default" else budget_month
-        st.session_state.budget_message = (
-            f"Saved GBP {limit:.2f} for {category} ({applied})."
-        )
+        flash(f"Saved £{limit:.2f} for {category} ({applied}).")
         st.rerun()
 
     render_budget_progress(
@@ -96,16 +91,14 @@ def _render_saved_budgets(service: object) -> None:
             selected_id, float(updated_limit),
         ) is SAFE_CALL_FAILED:
             return
-        st.session_state.budget_message = (
-            f"Updated {selected['category']} budget to GBP {updated_limit:.2f}."
+        flash(
+            f"Updated {selected['category']} budget to £{updated_limit:.2f}."
         )
         st.rerun()
     if delete_column.button("Delete budget", key=f"delete-budget-{selected_id}"):
         if not safe_call("Deleting the budget", service.delete_budget, selected_id):
             return
-        st.session_state.budget_message = (
-            f"Deleted {selected['category']} budget for {selected['month']}."
-        )
+        flash(f"Deleted {selected['category']} budget for {selected['month']}.")
         st.rerun()
 
 

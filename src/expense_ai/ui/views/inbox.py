@@ -6,7 +6,8 @@ import streamlit as st
 
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.models.categories import DEFAULT_CATEGORIES
-from expense_ai.ui.components import safe_call
+from expense_ai.ui.flash import flash
+from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 
 
 CATEGORIES = list(DEFAULT_CATEGORIES)
@@ -16,15 +17,11 @@ def render(service: object) -> None:
     """Render one answer card per merchant."""
     st.header("Inbox")
     st.caption("Simulated push notifications")
-    message = st.session_state.pop("last_feedback_message", None)
-    if message:
-        st.success(message)
-        st.toast(message)
     if safe_call("Loading answer history", service.get_last_category_action) and st.button(
         "Undo last category answer"
     ):
         if safe_call("Undoing category answer", service.undo_category_change):
-            st.info("Last category answer undone.")
+            flash("Last category answer undone.", "info")
             st.rerun()
 
     questions = safe_call(
@@ -36,10 +33,12 @@ def render(service: object) -> None:
     if queued_count:
         st.info(f"{queued_count} more questions queued.")
         if st.button("Release next batch (ignores daily cap)"):
-            safe_call(
+            result = safe_call(
                 "Releasing queued questions", service.release_next_question_batch
             )
-            st.rerun()
+            if result is not SAFE_CALL_FAILED:
+                flash("Queued questions are ready.")
+                st.rerun()
     if not questions:
         st.success("No pending questions.")
         return
@@ -147,8 +146,8 @@ def render(service: object) -> None:
                         if st.button(
                             option, key=f"q-{question_id}-option-{option}"
                         ):
-                            _answer(service, question_id, option)
-                            st.rerun()
+                            if _answer(service, question_id, option):
+                                st.rerun()
                     if question_type == "EXTRA_INFO":
                         note = st.text_input(
                             "Add a note",
@@ -157,8 +156,8 @@ def render(service: object) -> None:
                         if st.button(
                             "Save note", key=f"q-{question_id}-save-note"
                         ) and note.strip():
-                            _answer(service, question_id, note.strip())
-                            st.rerun()
+                            if _answer(service, question_id, note.strip()):
+                                st.rerun()
 
 
 def _category_controls(
@@ -176,8 +175,8 @@ def _category_controls(
         if st.button(
             category, key=f"q-{question_id}-category-suggestion-{category}"
         ):
-            _answer(service, question_id, category)
-            st.rerun()
+            if _answer(service, question_id, category):
+                st.rerun()
 
     categories = list(dict.fromkeys(categories + suggestions))
     selected = st.selectbox(
@@ -193,8 +192,8 @@ def _category_controls(
         "Apply category",
         key=f"q-{question_id}-category-apply",
     ):
-        _answer(service, question_id, custom.strip() or selected)
-        st.rerun()
+        if _answer(service, question_id, custom.strip() or selected):
+            st.rerun()
 
 
 def _location_controls(
@@ -205,8 +204,8 @@ def _location_controls(
     usual_locations = [location for location, _ in locations.most_common(3)]
     for location in usual_locations:
         if st.button(location, key=f"q-{question_id}-location-choice-{location}"):
-            _answer(service, question_id, location)
-            st.rerun()
+            if _answer(service, question_id, location):
+                st.rerun()
     location = st.text_input(
         "Location",
         key=f"q-{question_id}-location-input",
@@ -215,13 +214,18 @@ def _location_controls(
         "Save location",
         key=f"q-{question_id}-location-save",
     ) and location.strip():
-        _answer(service, question_id, location.strip())
-        st.rerun()
+        if _answer(service, question_id, location.strip()):
+            st.rerun()
 
 
-def _answer(service: object, question_id: int, answer: str) -> None:
+def _answer(service: object, question_id: int, answer: str) -> bool:
     message = safe_call(
         "Saving your answer", service.answer_question, question_id, answer
     )
-    if message:
-        st.session_state.last_feedback_message = message
+    if message is SAFE_CALL_FAILED:
+        return False
+    if message is None:
+        st.info("This question is no longer available.")
+        return False
+    flash(message)
+    return True

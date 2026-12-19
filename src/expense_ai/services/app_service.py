@@ -298,6 +298,13 @@ class AppService:
             for table in reversed(metadata.sorted_tables):
                 session.execute(delete(table))
             session.commit()
+        self.configure_clarification(
+            app_settings.AUTO_ACCEPT_THRESHOLD,
+            app_settings.ASK_THRESHOLD,
+            app_settings.MAX_QUESTIONS_PER_DAY,
+            persist=False,
+        )
+        self.set_llm_enabled(False, persist=False)
         model_path = Path(self.model_path or MODEL_PATH)
         if model_path.exists():
             model_path.unlink()

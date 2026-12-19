@@ -20,6 +20,7 @@ from expense_ai.storage.database import questions_table
 
 
 APP_PATH = "src/expense_ai/ui/app.py"
+PAGE_PATH = "src/expense_ai/ui/pages"
 
 
 @pytest.fixture
@@ -75,18 +76,16 @@ def test_app_loads_without_exceptions(seeded_app_database) -> None:
 def test_each_view_loads_without_exceptions(seeded_app_database) -> None:
     """Every view renders with seeded transactions and questions."""
     for view in ("Dashboard", "Inbox", "Transactions", "Advisor", "Budgets", "Settings"):
-        app = AppTest.from_file(APP_PATH)
+        app = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py")
         app.run(timeout=30)
-        app.radio[0].set_value(view).run(timeout=30)
         assert not app.exception
 
 
 def test_inbox_category_answer_updates_data_end_to_end(seeded_app_database) -> None:
     """A user can answer a surfaced Inbox question through the rendered app."""
     service, transaction_id = seeded_app_database
-    app = AppTest.from_file(APP_PATH)
+    app = AppTest.from_file(f"{PAGE_PATH}/inbox.py")
     app.run(timeout=30)
-    app.radio[0].set_value("Inbox").run(timeout=30)
 
     assert "Custom Category" in app.selectbox[0].options
     answer_button = next(button for button in app.button if button.label == "Groceries")
@@ -110,9 +109,8 @@ def test_inbox_location_choices_use_the_merchant_history(
     seeded_app_database,
 ) -> None:
     """Location buttons show the asked merchant's places, not unrelated cities."""
-    app = AppTest.from_file(APP_PATH)
+    app = AppTest.from_file(f"{PAGE_PATH}/inbox.py")
     app.run(timeout=30)
-    app.radio[0].set_value("Inbox").run(timeout=30)
 
     labels = [button.label for button in app.button]
     assert "Cambridge" in labels
@@ -124,9 +122,8 @@ def test_transaction_search_treats_regex_characters_literally(
     seeded_app_database,
 ) -> None:
     """Searching for regex metacharacters does not crash the Transactions view."""
-    app = AppTest.from_file(APP_PATH)
+    app = AppTest.from_file(f"{PAGE_PATH}/transactions.py")
     app.run(timeout=30)
-    app.radio[0].set_value("Transactions").run(timeout=30)
     app.text_input[0].set_value("*(").run(timeout=30)
 
     assert not app.exception
@@ -137,9 +134,8 @@ def test_settings_reset_clears_seeded_app_and_reruns(
 ) -> None:
     """The Settings reset button clears all app data and returns to the empty state."""
     service, _ = seeded_app_database
-    app = AppTest.from_file(APP_PATH)
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py")
     app.run(timeout=30)
-    app.radio[0].set_value("Settings").run(timeout=30)
     next(button for button in app.button if button.label == "Reset demo data").click().run(
         timeout=30
     )

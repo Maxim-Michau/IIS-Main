@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import streamlit as st
 
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.flash import flash
 
 
 def render(service: object) -> None:
@@ -31,12 +32,12 @@ def render(service: object) -> None:
         if safe_call(
             "Saving the LLM setting", service.set_llm_enabled, llm_enabled
         ) is not SAFE_CALL_FAILED:
-            st.toast("LLM setting saved.")
+            flash("LLM setting saved.")
     if llm_ready and st.button("Test connection", help="Sends one minimal request."):
         if safe_call(
             "Testing the LLM connection", service.test_llm_connection
         ) is not SAFE_CALL_FAILED:
-            st.success("Connection successful.")
+            flash("Connection successful.")
 
     auto_threshold = st.slider(
         "Auto-accept threshold",
@@ -67,7 +68,11 @@ def render(service: object) -> None:
     st.session_state.question_cap = question_cap
     if auto_threshold <= ask_threshold:
         st.error("Auto-accept threshold must be greater than question threshold.")
-    else:
+    elif (
+        auto_threshold != service.clarification.auto_threshold
+        or ask_threshold != service.clarification.ask_threshold
+        or question_cap != service.clarification.max_questions_per_day
+    ):
         safe_call(
             "Saving clarification settings",
             service.configure_clarification,
@@ -84,7 +89,7 @@ def render(service: object) -> None:
         st.session_state.auto_threshold = settings.AUTO_ACCEPT_THRESHOLD
         st.session_state.ask_threshold = settings.ASK_THRESHOLD
         st.session_state.question_cap = settings.MAX_QUESTIONS_PER_DAY
-        st.toast("Settings reset to defaults.")
+        flash("Settings reset to defaults.")
         st.rerun()
 
     if st.button("Simulate new transactions arriving"):
@@ -139,11 +144,12 @@ def render(service: object) -> None:
         after_queued = safe_call(
             "Loading queued questions", service.get_queued_question_count
         ) or 0
-        st.success(
+        flash(
             f"Added {len(ingested)} fresh transactions; "
             f"{max(0, after_surfaced - before_surfaced)} surfaced and "
             f"{max(0, after_queued - before_queued)} queued questions."
         )
+        st.rerun()
 
     if st.button("Reset demo data"):
         if safe_call(

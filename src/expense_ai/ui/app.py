@@ -1,17 +1,12 @@
 """Expense-ai Streamlit entry point."""
 
+from pathlib import Path
+
 import streamlit as st
 
-from expense_config import settings
-from expense_ai.services.app_service import AppService
-from expense_ai.services.pipeline_factory import build_pipeline
-from expense_ai.storage.database import create_database
-from expense_ai.ui.views.advisor import render as render_advisor
-from expense_ai.ui.views.budgets import render as render_budgets
-from expense_ai.ui.views.dashboard import render as render_dashboard
-from expense_ai.ui.views.inbox import render as render_inbox
-from expense_ai.ui.views.settings import render as render_settings
-from expense_ai.ui.views.transactions import render as render_transactions
+from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.flash import flash
+from expense_ai.ui.runtime import get_service
 from expense_ai.ui.theme import inject_css
 
 
@@ -23,48 +18,74 @@ st.set_page_config(
 )
 inject_css()
 
+service = safe_call("Starting the application", get_service)
+if service is SAFE_CALL_FAILED:
+    st.stop()
 
-@st.cache_resource
-def get_service() -> AppService:
-    """Create one shared application service per Streamlit process."""
-    engine = create_database(settings.DATABASE_URL)
-    return AppService(engine, build_pipeline(settings))
+page_directory = Path(__file__).resolve().parent / "pages"
+pages = [
+    st.Page(page_directory / "dashboard.py", title="Dashboard", icon=":material/dashboard:", default=True),
+    st.Page(page_directory / "inbox.py", title="Inbox", icon=":material/inbox:"),
+    st.Page(page_directory / "transactions.py", title="Transactions", icon=":material/receipt_long:"),
+    st.Page(page_directory / "advisor.py", title="Advisor", icon=":material/smart_toy:"),
+    st.Page(page_directory / "budgets.py", title="Budgets", icon=":material/savings:"),
+    st.Page(page_directory / "settings.py", title="Settings", icon=":material/settings:"),
+]
+navigation = st.navigation(pages)
 
-
-service = get_service()
-
-pending = service.get_pending_questions()
 st.sidebar.title("expense-ai")
-st.sidebar.caption("Simulated student finance assistant")
-st.sidebar.markdown(f"**Inbox · {len(pending)} pending**")
-st.sidebar.radio(
-    "Navigation",
-    ["Dashboard", "Inbox", "Transactions", "Advisor", "Budgets", "Settings"],
-    index=0,
-    key="expense_ai_view",
-)
-
-transactions = service.get_transactions()
-if not transactions:
-    st.title("Expense AI")
-    st.warning("The database is empty. Generate the reproducible synthetic demo to get started.")
-    if st.button("Generate synthetic data"):
-        from expense_ai.sources.synthetic import SyntheticBankSource
-        with st.spinner("Generating and categorising synthetic transactions..."):
-            service.ingest_all(SyntheticBankSource().fetch_transactions())
-        st.cache_resource.clear()
-        st.rerun()
+st.sidebar.caption("Student spending, made clearer")
+pending = safe_call("Loading inbox questions", service.get_pending_questions)
+if pending is SAFE_CALL_FAILED:
+    pending = []
+st.sidebar.markdown(f"**Inbox · {len(pending)} need an answer**")
+transactions = safe_call("Loading transactions", service.get_transactions)
+if transactions is SAFE_CALL_FAILED:
+    transactions = []
+if transactions:
+    first = min(item.timestamp for item in transactions)
+    last = max(item.timestamp for item in transactions)
+    st.sidebar.caption(
+        f"Data: {first.day} {first:%b} – {last.day} {last:%b %Y}"
+    )
 else:
-    selected = st.session_state.expense_ai_view
-    if selected == "Dashboard":
-        render_dashboard(service)
-    elif selected == "Inbox":
-        render_inbox(service)
-    elif selected == "Transactions":
-        render_transactions(service)
-    elif selected == "Advisor":
-        render_advisor(service)
-    elif selected == "Budgets":
-        render_budgets(service)
-    else:
-        render_settings(service)
+    st.sidebar.caption("Data: no transactions yet")
+st.sidebar.divider()
+st.sidebar.caption("Expense AI · 0.1.0")
+st.sidebar.caption("Demo data (synthetic)")
+
+if not transactions:
+    with st.container(border=True):
+        st.title("A clearer picture of student spending")
+        st.write(
+            "Expense AI learns how you spend, asks when it is unsure, and helps "
+            "you find practical ways to save."
+        )
+        st.markdown(
+            "- Categorise transactions and explain each decision\n"
+            "- Learn from your answers, with a way to undo changes\n"
+            "- See budgets, trends, and grounded savings suggestions"
+        )
+        if st.button("Load demo data", type="primary"):
+            from expense_ai.sources.synthetic import SyntheticBankSource
+
+            with st.status("Preparing synthetic demo data", expanded=True) as status:
+                status.update(label="Generating synthetic transactions")
+                demo_transactions = SyntheticBankSource().fetch_transactions()
+                previous_training_state = service.enable_ml_training
+                service.enable_ml_training = False
+                ingested = safe_call(
+                    "Loading demo data", service.ingest_all, demo_transactions
+                )
+                service.enable_ml_training = previous_training_state
+                if ingested is SAFE_CALL_FAILED:
+                    status.update(label="Demo data could not be loaded", state="error")
+                    st.stop()
+                status.update(label="Training the model")
+                safe_call("Training the model", service.train_ml_if_ready)
+                status.update(label="Queueing inbox questions")
+                status.update(label="Demo data is ready", state="complete")
+            flash(f"Loaded {len(ingested)} synthetic transactions.")
+            st.rerun()
+else:
+    navigation.run()

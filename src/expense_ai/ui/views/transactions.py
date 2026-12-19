@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.flash import flash
 
 def render(service: object) -> None:
     """Show searchable transaction records."""
@@ -61,7 +62,7 @@ def render(service: object) -> None:
                 category,
             )
             if message is not SAFE_CALL_FAILED:
-                st.success(message)
+                flash(message)
                 st.rerun()
         if col2.button("Undo", key=f"undo-{transaction_id}"):
             if safe_call(
@@ -69,10 +70,14 @@ def render(service: object) -> None:
                 service.undo_category_change,
                 transaction_id,
             ):
-                st.info("Correction undone.")
+                flash("Correction undone.", "info")
                 st.rerun()
             else:
-                st.info("No correction is available to undo for this transaction.")
+                flash(
+                    "No correction is available to undo for this transaction.",
+                    "info",
+                )
+                st.rerun()
         with st.expander("Why this category?"):
             st.write(f"Method: {transaction.method or 'RULE'}")
             st.write(f"Confidence: {transaction.confidence_score:.0%}")
