@@ -4,12 +4,11 @@ from pathlib import Path
 
 import streamlit as st
 
-from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 from expense_ai.ui.cache import get_cached_transactions
+from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 from expense_ai.ui.flash import flash
 from expense_ai.ui.runtime import get_service
 from expense_ai.ui.theme import inject_css
-
 
 st.set_page_config(
     page_title="expense-ai",

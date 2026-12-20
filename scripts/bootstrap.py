@@ -8,6 +8,7 @@ if __package__ in (None, "") and str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from expense_config import settings  # noqa: E402
+
 from expense_ai.services.app_service import AppService  # noqa: E402
 from expense_ai.services.pipeline_factory import build_pipeline  # noqa: E402
 from expense_ai.sources.synthetic import SyntheticBankSource  # noqa: E402

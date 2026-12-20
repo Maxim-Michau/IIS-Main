@@ -1,9 +1,10 @@
 """Central settings for expense-ai."""
 
-from pathlib import Path
-from datetime import date
-from dotenv import load_dotenv
 import os
+from datetime import date
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 load_dotenv()
 

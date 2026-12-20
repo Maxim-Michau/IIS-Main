@@ -2,9 +2,10 @@
 
 from datetime import datetime
 
+from scripts import bootstrap as bootstrap_script
+
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
-from scripts import bootstrap as bootstrap_script
 
 
 def test_bootstrap_populates_only_an_empty_database(engine, monkeypatch, capsys):

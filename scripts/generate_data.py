@@ -1,15 +1,14 @@
 """Generate a synthetic expense-ai demonstration database."""
 
 import argparse
-from itertools import groupby
 import logging
+from itertools import groupby
 
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
 from expense_ai.sources.synthetic import SyntheticBankSource
 from expense_ai.storage.database import create_database
 from expense_ai.storage.repository import TransactionRepository
-
 
 logger = logging.getLogger(__name__)
 

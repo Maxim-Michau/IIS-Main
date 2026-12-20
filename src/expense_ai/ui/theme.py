@@ -1,10 +1,10 @@
 """Shared visual palette, CSS, and Plotly chart defaults."""
 
+from hashlib import sha256
+
 import plotly.graph_objects as go
 import plotly.io as pio
 import streamlit as st
-from hashlib import sha256
-
 
 PALETTE = {
     "primary": "#4F46E5",

@@ -4,11 +4,11 @@ import calendar
 from datetime import datetime
 
 import streamlit as st
+from expense_config.settings import BUDGET_WARNING_THRESHOLD
 
 from expense_ai.insights.insight_engine import monthly_category_spending
 from expense_ai.models.transaction import Transaction
 from expense_ai.ui.components import format_gbp
-from expense_config.settings import BUDGET_WARNING_THRESHOLD
 
 
 def available_months(transactions: list[Transaction]) -> list[str]:

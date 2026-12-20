@@ -2,24 +2,22 @@
 
 from datetime import date, datetime
 
+from expense_config import settings
+from scripts.evaluate import ABLATIONS, evaluate, render_report
+from scripts.simulate_user import run_simulation, run_time_holdout, simulated_answer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from expense_ai.ai.clarification import ClarificationEngine
-from expense_ai.models.transaction import Transaction
-from expense_ai.storage.database import questions_table
-from scripts.simulate_user import simulated_answer
-from scripts.simulate_user import run_simulation
-from scripts.simulate_user import run_time_holdout
-from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.ai.categorisers.context import ContextCategoriser
-from expense_ai.ai.categorisers.rule import RuleCategoriser
 from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
-from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.ai.categorisers.rule import RuleCategoriser
+from expense_ai.ai.clarification import ClarificationEngine
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.models.transaction import Transaction
 from expense_ai.sources.synthetic import SyntheticBankSource
-from scripts.evaluate import ABLATIONS, evaluate, render_report
-from expense_config import settings
+from expense_ai.storage.database import questions_table
 
 
 def test_simulated_user_answers_only_matching_question_types() -> None:

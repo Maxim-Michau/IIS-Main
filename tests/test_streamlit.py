@@ -1,26 +1,23 @@
 """Seeded Streamlit app smoke tests."""
 
 import importlib
-from datetime import date, datetime, timedelta
 from collections.abc import Iterator
+from datetime import date, datetime, timedelta
 
 import pytest
 import streamlit as st
+from expense_config import settings
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 from streamlit.testing.v1 import AppTest
 
-from expense_config import settings
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
 from expense_ai.sources.synthetic import SyntheticBankSource
+from expense_ai.storage.database import create_database, metadata, questions_table
 from expense_ai.ui.views.inbox import _simulate_transactions as simulate_inbox
 from expense_ai.ui.views.settings import _simulate_transactions
-from expense_ai.storage.database import create_database
-from expense_ai.storage.database import metadata
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-from expense_ai.storage.database import questions_table
-
 
 APP_PATH = "src/expense_ai/ui/app.py"
 PAGE_PATH = "src/expense_ai/ui/pages"

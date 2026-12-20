@@ -5,8 +5,9 @@ import logging
 import os
 import re
 from typing import Any
-from expense_ai.models.transaction import Prediction, Transaction
+
 from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.models.transaction import Prediction, Transaction
 
 logger = logging.getLogger(__name__)
 

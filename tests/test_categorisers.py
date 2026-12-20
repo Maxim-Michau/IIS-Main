@@ -1,10 +1,11 @@
 """Tests for categorisation pipeline."""
 
 from datetime import datetime
-from expense_ai.models.transaction import Transaction
+
 from expense_ai.ai.categorisers.rule import RuleCategoriser
-from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.ai.feedback import FeedbackLearner
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.models.transaction import Transaction
 
 
 def make_transaction(merchant: str) -> Transaction:

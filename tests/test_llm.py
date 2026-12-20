@@ -1,7 +1,7 @@
 """Tests for optional LLM categorisation."""
 
-from datetime import datetime
 import logging
+from datetime import datetime
 
 from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.models.transaction import Transaction

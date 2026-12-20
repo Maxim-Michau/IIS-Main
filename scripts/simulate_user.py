@@ -1,25 +1,23 @@
 """Simulate app ingestion and type-correct feedback against seeded transactions."""
 
+import random
+import tempfile
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
-import random
 from types import SimpleNamespace
 from typing import Any
-import tempfile
 
-from sqlalchemy import func, select
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
-from sqlalchemy import create_engine
 
+from expense_ai.ai.categorisers.rule import RuleCategoriser
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
-from expense_ai.ai.categorisers.rule import RuleCategoriser
 from expense_ai.sources.synthetic import SyntheticBankSource
 from expense_ai.storage.database import metadata, questions_table
-
 
 ABLATION_STAGES = {
     "rules": {"RuleCategoriser"},
@@ -80,8 +78,11 @@ def run_time_holdout(
         EVALUATION_TRAIN_RATIO,
         EVALUATION_UNSEEN_MERCHANT_SHARE,
     )
+
     from expense_ai.storage.database import (
-        feedback_table, merchant_rules_table, transactions_table,
+        feedback_table,
+        merchant_rules_table,
+        transactions_table,
     )
 
     fixed_end = end_date or EVALUATION_END_DATE
@@ -190,7 +191,7 @@ def run_time_holdout(
             )
             labels = [item.true_category for item in batch]
             ingested = service.ingest_all(batch)
-            for saved, truth in zip(ingested, labels):
+            for saved, truth in zip(ingested, labels, strict=True):
                 if saved.id is None:
                     continue
                 source_id = source_ids[id(saved)]
@@ -427,7 +428,9 @@ def run_simulation(
             batch_labels = [transaction.true_category for transaction in source_batch]
             ingested = service.ingest_all(source_batch)
             week_index = min((current_day - start_day).days // 7, week_count - 1)
-            for saved, true_category in zip(ingested, batch_labels):
+            for saved, true_category in zip(
+                ingested, batch_labels, strict=True
+            ):
                 if saved.id is None or true_category is None:
                     continue
                 labels_by_id[saved.id] = true_category

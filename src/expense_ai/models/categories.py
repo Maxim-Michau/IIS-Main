@@ -5,7 +5,6 @@ from collections.abc import Iterable
 
 from expense_config.settings import MAX_CATEGORY_LENGTH
 
-
 DEFAULT_CATEGORIES = (
     "Groceries", "Eating Out", "Takeaways", "Transport", "Rent & Bills",
     "Subscriptions", "Shopping", "Entertainment", "Education",

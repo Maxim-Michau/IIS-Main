@@ -1,15 +1,14 @@
 """Offline-first advisor chat grounded in repository data."""
 
 import calendar
-from datetime import datetime
 import re
+from datetime import datetime
 from typing import Iterable
 
 import pandas as pd
 
 from expense_ai.insights.insight_engine import InsightEngine
 from expense_ai.models.transaction import Transaction
-
 
 MONTH_NUMBERS = {
     "january": 1, "february": 2, "march": 3, "april": 4,

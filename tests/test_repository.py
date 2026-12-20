@@ -1,19 +1,27 @@
 """Tests for transaction persistence."""
 
 from datetime import datetime
+
 import pytest
-from expense_ai.models.transaction import Transaction
-from expense_ai.storage.repository import TransactionRepository
-from expense_ai.services.app_service import AppService
-from expense_ai.ai.pipeline import CategorisationPipeline
-from expense_ai.ai.categorisers.rule import RuleCategoriser
-from expense_ai.storage.database import (
-    activity_log_table, budgets_table, feedback_table, insights_table, metadata,
-    questions_table, merchant_rules_table, transactions_table,
-)
 from expense_config.settings import MAX_CATEGORY_LENGTH, MAX_LOCATION_LENGTH
 from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
+
+from expense_ai.ai.categorisers.rule import RuleCategoriser
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.models.transaction import Transaction
+from expense_ai.services.app_service import AppService
+from expense_ai.storage.database import (
+    activity_log_table,
+    budgets_table,
+    feedback_table,
+    insights_table,
+    merchant_rules_table,
+    metadata,
+    questions_table,
+    transactions_table,
+)
+from expense_ai.storage.repository import TransactionRepository
 
 
 def test_transaction_crud(engine) -> None:

@@ -1,10 +1,9 @@
 """Small, explicitly invalidated UI data caches."""
 
-import streamlit as st
 import pandas as pd
+import streamlit as st
 
 from expense_ai.models.transaction import Transaction
-
 
 TRANSACTION_COLUMNS = (
     "id",

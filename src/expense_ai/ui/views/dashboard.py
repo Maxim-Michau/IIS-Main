@@ -5,6 +5,13 @@ from datetime import date, datetime, timedelta
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+from expense_config.settings import (
+    DAILY_SPENDING_AVERAGE_DAYS,
+    DASHBOARD_DEFAULT_RANGE_DAYS,
+    DASHBOARD_INSIGHT_LIMIT,
+    DASHBOARD_QUICK_RANGES,
+    DASHBOARD_TOP_MERCHANTS,
+)
 
 from expense_ai.insights.insight_engine import InsightEngine
 from expense_ai.ui.cache import (
@@ -24,14 +31,6 @@ from expense_ai.ui.month_selector import (
     monthly_category_spending,
 )
 from expense_ai.ui.theme import PALETTE, category_color
-from expense_config.settings import (
-    DAILY_SPENDING_AVERAGE_DAYS,
-    DASHBOARD_DEFAULT_RANGE_DAYS,
-    DASHBOARD_INSIGHT_LIMIT,
-    DASHBOARD_QUICK_RANGES,
-    DASHBOARD_TOP_MERCHANTS,
-)
-
 
 CHART_CONFIG = {
     "displaylogo": False,
@@ -266,7 +265,7 @@ def _render_charts(
     for index in range(0, len(charts), 2):
         left, right = st.columns(2)
         for column, (chart, caption) in zip(
-            (left, right), charts[index:index + 2]
+            (left, right), charts[index:index + 2], strict=True
         ):
             column.plotly_chart(chart, use_container_width=True, config=CHART_CONFIG)
             column.caption(caption)

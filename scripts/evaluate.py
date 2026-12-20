@@ -1,7 +1,7 @@
 """Generate deterministic, time-held-out categorisation measurements."""
 
-from collections import defaultdict
 import logging
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +10,8 @@ from expense_config.settings import (
     EVALUATION_MIN_METHOD_EXAMPLES,
     EVALUATION_SEEDS,
 )
-from scripts.simulate_user import run_time_holdout
 
+from scripts.simulate_user import run_time_holdout
 
 ABLATIONS = (
     ("rules", "Rules only"),
@@ -86,7 +86,7 @@ def evaluate(seeds: tuple[int, ...] = EVALUATION_SEEDS) -> dict[str, Any]:
             baseline_runs = trials[f"rules_{mcc_label}"]
             result["questions_delta_vs_rules_only"] = round(_mean([
                 run["ask_count"] - baseline["ask_count"]
-                for run, baseline in zip(result["runs"], baseline_runs)
+                for run, baseline in zip(result["runs"], baseline_runs, strict=True)
             ]) or 0)
 
     feedback_values: list[float] = []

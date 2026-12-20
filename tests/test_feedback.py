@@ -1,8 +1,9 @@
 """Tests for feedback learning and undo."""
 
 from datetime import datetime
-from expense_ai.models.transaction import Transaction
+
 from expense_ai.ai.feedback import FeedbackLearner
+from expense_ai.models.transaction import Transaction
 
 
 def test_rule_promotion_and_undo(engine) -> None:

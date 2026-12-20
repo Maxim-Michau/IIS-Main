@@ -1,32 +1,39 @@
 """Application facade used by the Streamlit UI."""
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta
 import json
 import os
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterable
-from sqlalchemy.engine import Engine
-from expense_ai.models.transaction import Transaction
-from expense_ai.models.categories import normalize_category_name, sanitize_user_text
-from expense_ai.storage.repository import TransactionRepository
-from expense_ai.ai.pipeline import CategorisationPipeline
-from sqlalchemy import select, delete, insert, func, update
-from sqlalchemy.orm import Session
-from expense_ai.storage.database import (
-    activity_log_table, questions_table, budgets_table, insights_table,
-    transactions_table, feedback_table, merchant_rules_table,
-    settings_table,
-)
+
 from expense_config import settings as app_settings
 from expense_config.settings import (
     INBOX_SNOOZE_HOURS,
-    ML_MIN_CATEGORIES,
-    ML_MIN_LABELLED_EXAMPLES,
     MAX_LOCATION_LENGTH,
     MAX_NOTE_LENGTH,
+    ML_MIN_CATEGORIES,
+    ML_MIN_LABELLED_EXAMPLES,
     QUESTION_NOT_SURE_PRIORITY,
 )
+from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.models.categories import normalize_category_name, sanitize_user_text
+from expense_ai.models.transaction import Transaction
+from expense_ai.storage.database import (
+    activity_log_table,
+    budgets_table,
+    feedback_table,
+    insights_table,
+    merchant_rules_table,
+    questions_table,
+    settings_table,
+    transactions_table,
+)
+from expense_ai.storage.repository import TransactionRepository
 
 
 @dataclass(frozen=True)
@@ -59,10 +66,10 @@ class AppService:
         self.clock = clock or datetime.now
         from expense_ai.ai.clarification import ClarificationEngine
         self.clarification = ClarificationEngine(engine, clock=self.clock)
-        from expense_ai.ai.categorisers.rule import RuleCategoriser
         from expense_ai.ai.categorisers.context import ContextCategoriser
         from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
         from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
+        from expense_ai.ai.categorisers.rule import RuleCategoriser
         for categoriser in self.pipeline.categorisers:
             if isinstance(categoriser, (
                 RuleCategoriser, ContextCategoriser, FuzzyMerchantCategoriser,
@@ -148,7 +155,8 @@ class AppService:
     def test_llm_connection(self) -> None:
         """Make one minimal optional-provider request without exposing its key."""
         from expense_ai.ai.categorisers.llm import (
-            LLMCategoriser, LLMConnectionError,
+            LLMCategoriser,
+            LLMConnectionError,
         )
 
         if not os.getenv("ANTHROPIC_API_KEY"):
@@ -330,6 +338,7 @@ class AppService:
     def reset_demo_data(self) -> None:
         """Clear every application table and remove the persisted ML model."""
         from expense_config.settings import MODEL_PATH
+
         from expense_ai.storage.database import metadata
 
         with Session(self.repository.engine) as session:
@@ -802,13 +811,14 @@ class AppService:
 
     def train_ml_if_ready(self) -> TrainingResult:
         """Train the service ML categoriser once enough labelled rows exist."""
-        from expense_ai.ai.categorisers.ml import MLCategoriser
         from expense_config.settings import (
             AUTO_ACCEPT_THRESHOLD,
             ML_LEARNED_SAMPLE_WEIGHT,
             ML_RULE_SAMPLE_WEIGHT,
             ML_USER_SAMPLE_WEIGHT,
         )
+
+        from expense_ai.ai.categorisers.ml import MLCategoriser
 
         if not self.enable_ml_training:
             return TrainingResult(False, "ML training is disabled for this service.")
@@ -866,7 +876,7 @@ class AppService:
             category_counts[item.category] = category_counts.get(item.category, 0) + 1
         retained = [
             (item, weight) for item, weight in zip(
-                labelled_transactions, sample_weights
+                labelled_transactions, sample_weights, strict=True
             )
             if category_counts[item.category] >= 2
         ]

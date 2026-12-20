@@ -3,6 +3,7 @@
 from datetime import datetime
 
 import streamlit as st
+from expense_config.settings import ADVISOR_SAVINGS_FACT_LIMIT
 
 from expense_ai.ai.advisor import Advisor
 from expense_ai.insights.insight_engine import InsightEngine
@@ -13,8 +14,6 @@ from expense_ai.ui.components import (
     page_header,
     safe_call,
 )
-from expense_config.settings import ADVISOR_SAVINGS_FACT_LIMIT
-
 
 SUGGESTIONS = (
     "Where can I save?",

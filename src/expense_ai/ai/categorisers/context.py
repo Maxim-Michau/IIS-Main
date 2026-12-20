@@ -2,13 +2,6 @@
 
 from collections import Counter
 
-from sqlalchemy import select
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
-
-from expense_ai.ai.categorisers.base import Categoriser
-from expense_ai.models.transaction import Prediction, Transaction
-from expense_ai.storage.database import transactions_table
 from expense_config.settings import (
     CONTEXT_AGREEMENT_CONFIDENCE_MAX,
     CONTEXT_AGREEMENT_CONFIDENCE_RANGE,
@@ -17,7 +10,13 @@ from expense_config.settings import (
     CONTEXT_HISTORY_CONFIDENCE_RANGE,
     CONTEXT_MCC_CONFIDENCE,
 )
+from sqlalchemy import select
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
+from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.models.transaction import Prediction, Transaction
+from expense_ai.storage.database import transactions_table
 
 MCC_CATEGORIES = {
     "5411": "Groceries",

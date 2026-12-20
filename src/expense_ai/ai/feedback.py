@@ -2,12 +2,17 @@
 
 from datetime import datetime
 from typing import Callable
+
+from expense_config.settings import (
+    ML_RETRAIN_FEEDBACK_COUNT,
+    RULE_PROMOTION_CONFIRMATIONS,
+)
 from sqlalchemy import delete, insert, select
-from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import feedback_table, merchant_rules_table
-from expense_config.settings import RULE_PROMOTION_CONFIRMATIONS, ML_RETRAIN_FEEDBACK_COUNT
 
 
 class FeedbackLearner:

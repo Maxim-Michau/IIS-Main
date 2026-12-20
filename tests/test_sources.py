@@ -1,10 +1,12 @@
 """Tests for bank data sources."""
 
-from datetime import date
 from collections import Counter
+from datetime import date
 
-from expense_ai.sources.synthetic import SyntheticBankSource
+import pytest
+
 from expense_ai.sources.open_banking import OpenBankingSource
+from expense_ai.sources.synthetic import SyntheticBankSource
 
 
 def test_synthetic_source_is_reproducible() -> None:
@@ -82,8 +84,5 @@ def test_synthetic_scenarios_produce_unseen_merchants_and_trip_locations() -> No
 
 def test_open_banking_is_not_implemented() -> None:
     """Real bank access is deliberately disabled."""
-    try:
+    with pytest.raises(NotImplementedError):
         OpenBankingSource().fetch_transactions()
-        assert False
-    except NotImplementedError:
-        assert True

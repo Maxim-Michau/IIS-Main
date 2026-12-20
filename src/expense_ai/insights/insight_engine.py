@@ -2,21 +2,23 @@
 
 from datetime import datetime
 from typing import Iterable
+
 import pandas as pd
-from sqlalchemy import insert, select, update
-from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
-from expense_ai.models.transaction import Transaction
-from expense_ai.storage.database import insights_table
 from expense_config.settings import (
     CONTROLLABLE_CATEGORIES,
     FORTNIGHTS_PER_YEAR,
     MONTHS_PER_YEAR,
     SAVINGS_REDUCTION_RATE,
     TAKEAWAY_ORDERS_REDUCED_PER_WEEK,
-    WEEKS_PER_YEAR,
     WEEKS_PER_MONTH_ESTIMATE,
+    WEEKS_PER_YEAR,
 )
+from sqlalchemy import insert, select, update
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
+from expense_ai.models.transaction import Transaction
+from expense_ai.storage.database import insights_table
 
 
 def monthly_category_spending(

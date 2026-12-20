@@ -1,22 +1,22 @@
 """Settings view."""
 
-from datetime import timedelta
-import os
 import logging
+import os
+from datetime import timedelta
 
 import pandas as pd
 import streamlit as st
-
-from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
-from expense_ai.ui.cache import invalidate_data_cache
-from expense_ai.ui.flash import flash
-from expense_ai.sources.synthetic import select_recent_unique_transactions
 from expense_config import settings as app_settings
 from expense_config.settings import (
     SIMULATION_HOLIDAY_LOCATIONS,
     SIMULATION_RECENT_DAYS,
     SIMULATION_SEED_MODULUS,
 )
+
+from expense_ai.sources.synthetic import select_recent_unique_transactions
+from expense_ai.ui.cache import invalidate_data_cache
+from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.flash import flash
 
 
 def render(service: object) -> None:

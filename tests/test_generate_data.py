@@ -3,13 +3,13 @@
 from datetime import datetime
 
 import pytest
+from scripts import generate_data
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import transactions_table
-from scripts import generate_data
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 
 def test_generator_refuses_duplicates_and_reset_replaces_data(

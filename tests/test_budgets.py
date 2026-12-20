@@ -1,6 +1,7 @@
 """Tests for recurring and month-specific budgets."""
 
 from datetime import datetime
+
 import pandas as pd
 
 from expense_ai.ai.categorisers.rule import RuleCategoriser

@@ -2,8 +2,21 @@
 
 from collections import Counter, defaultdict
 from datetime import timedelta
+
 import pandas as pd
 import streamlit as st
+from expense_config.settings import (
+    INBOX_HISTORY_LIMIT,
+    INBOX_LOCATION_CHOICES,
+    INBOX_MAX_SUGGESTIONS,
+    INBOX_PAGE_SIZE,
+    INBOX_SNOOZE_HOURS,
+    INBOX_UNDO_SECONDS,
+    MAX_CATEGORY_LENGTH,
+    MAX_LOCATION_LENGTH,
+    SIMULATION_RECENT_DAYS,
+    SIMULATION_SEED_MODULUS,
+)
 
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.models.categories import DEFAULT_CATEGORIES
@@ -18,19 +31,6 @@ from expense_ai.ui.components import (
     safe_call,
 )
 from expense_ai.ui.flash import flash
-from expense_config.settings import (
-    INBOX_HISTORY_LIMIT,
-    INBOX_LOCATION_CHOICES,
-    INBOX_MAX_SUGGESTIONS,
-    INBOX_PAGE_SIZE,
-    INBOX_SNOOZE_HOURS,
-    INBOX_UNDO_SECONDS,
-    MAX_CATEGORY_LENGTH,
-    MAX_LOCATION_LENGTH,
-    SIMULATION_RECENT_DAYS,
-    SIMULATION_SEED_MODULUS,
-)
-
 
 CATEGORIES = list(DEFAULT_CATEGORIES)
 
@@ -416,8 +416,10 @@ def _learning_summary(service: object) -> None:
 
 def _simulate_transactions(service: object) -> list[object]:
     """Load recent, unique synthetic rows for the caught-up state."""
-    from expense_ai.sources.synthetic import SyntheticBankSource
-    from expense_ai.sources.synthetic import select_recent_unique_transactions
+    from expense_ai.sources.synthetic import (
+        SyntheticBankSource,
+        select_recent_unique_transactions,
+    )
 
     now = service.clock()
     seed = int(now.timestamp()) % SIMULATION_SEED_MODULUS

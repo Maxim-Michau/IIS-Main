@@ -2,18 +2,24 @@
 
 from datetime import datetime
 from typing import Callable
+
+from expense_config.settings import (
+    ASK_THRESHOLD,
+    AUTO_ACCEPT_THRESHOLD,
+    EXTRA_INFO_MIN_AMOUNT,
+    MAX_QUESTIONS_PER_DAY,
+    QUESTION_TYPE_WEIGHTS,
+)
 from sqlalchemy import func, insert, select, update
-from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
+
 from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.storage.database import (
     activity_log_table,
     questions_table,
     transactions_table,
 )
-from expense_config.settings import (AUTO_ACCEPT_THRESHOLD, ASK_THRESHOLD,
-                             EXTRA_INFO_MIN_AMOUNT, MAX_QUESTIONS_PER_DAY,
-                             QUESTION_TYPE_WEIGHTS)
 
 
 class ClarificationEngine:

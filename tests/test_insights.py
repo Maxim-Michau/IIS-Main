@@ -1,11 +1,13 @@
 """Tests for insight calculations."""
 
 from datetime import datetime
-from expense_ai.models.transaction import Transaction
-from expense_ai.insights.insight_engine import InsightEngine
-from expense_ai.storage.database import insights_table
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from expense_ai.insights.insight_engine import InsightEngine
+from expense_ai.models.transaction import Transaction
+from expense_ai.storage.database import insights_table
 
 
 def test_budget_warning() -> None:

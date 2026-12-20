@@ -21,7 +21,7 @@ def test_dashboard_chart_hovertemplates_use_currency_and_value_axis() -> None:
     expected_axes = ("value", "y", "x", "x")
 
     assert len(charts) == 4
-    for chart, axis in zip(charts, expected_axes):
+    for chart, axis in zip(charts, expected_axes, strict=True):
         assert all(
             "£" in trace.hovertemplate and f"%{{{axis}:,.2f}}" in trace.hovertemplate
             for trace in chart.data

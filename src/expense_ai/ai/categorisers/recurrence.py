@@ -1,10 +1,16 @@
 """Detect recurring payment patterns."""
 
-from dataclasses import dataclass
 from collections import defaultdict
+from dataclasses import dataclass
 from statistics import median
 from typing import Iterable
 
+from expense_config.settings import (
+    RECURRENCE_AMOUNT_TOLERANCE,
+    RECURRENCE_GAP_TOLERANCE_DAYS,
+    RECURRENCE_MIN_REGULARITY,
+    RECURRENCE_SUGGESTION_CONFIDENCE,
+)
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -12,12 +18,6 @@ from sqlalchemy.orm import Session
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.storage.database import transactions_table
-from expense_config.settings import (
-    RECURRENCE_AMOUNT_TOLERANCE,
-    RECURRENCE_GAP_TOLERANCE_DAYS,
-    RECURRENCE_MIN_REGULARITY,
-    RECURRENCE_SUGGESTION_CONFIDENCE,
-)
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,7 @@ class RecurrenceDetector(Categoriser):
         ) / count >= RECURRENCE_MIN_REGULARITY
         gaps = [
             (right.timestamp.date() - left.timestamp.date()).days
-            for left, right in zip(matching, matching[1:])
+            for left, right in zip(matching, matching[1:], strict=False)
         ]
         median_gap = float(median(gaps))
         nearest = min(self.INTERVALS, key=lambda item: abs(item[0] - median_gap))

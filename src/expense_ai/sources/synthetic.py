@@ -1,12 +1,14 @@
 """Seeded synthetic bank source."""
 
-from datetime import date, datetime, timedelta
-from dataclasses import replace
 import random
+from dataclasses import replace
+from datetime import date, datetime, timedelta
 from typing import Iterable, Sequence
+
+from expense_config.settings import SIMULATION_BATCH_INTERVAL_MINUTES
+
 from expense_ai.models.transaction import Transaction
 from expense_ai.sources.bank_source import BankSource
-from expense_config.settings import SIMULATION_BATCH_INTERVAL_MINUTES
 
 
 def select_recent_unique_transactions(

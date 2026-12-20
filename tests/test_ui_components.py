@@ -4,6 +4,8 @@ from contextlib import nullcontext
 from datetime import datetime
 from unittest.mock import patch
 
+import plotly.io as pio
+
 from expense_ai.ui.components import (
     SAFE_CALL_FAILED,
     badge,
@@ -15,7 +17,6 @@ from expense_ai.ui.components import (
 )
 from expense_ai.ui.flash import flash, show_flash
 from expense_ai.ui.theme import PALETTE, category_color
-import plotly.io as pio
 
 
 def test_safe_call_returns_success_and_redacts_errors(monkeypatch) -> None:

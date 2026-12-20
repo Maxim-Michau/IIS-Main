@@ -3,11 +3,21 @@
 import logging
 from pathlib import Path
 
-from sqlalchemy import (Boolean, Column, Float, Integer, MetaData, String, Table,
-                        DateTime, Text, create_engine, inspect)
-from sqlalchemy.engine import make_url
 from expense_config.settings import DATABASE_URL
-
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    create_engine,
+    inspect,
+)
+from sqlalchemy.engine import make_url
 
 logger = logging.getLogger(__name__)
 metadata = MetaData()

@@ -1,8 +1,8 @@
 """Categoriser interfaces."""
 
 from abc import ABC, abstractmethod
-from expense_ai.models.transaction import Transaction
-from expense_ai.models.transaction import Prediction
+
+from expense_ai.models.transaction import Prediction, Transaction
 
 
 class Categoriser(ABC):

@@ -1,9 +1,5 @@
 """Categorisation cascade and confidence aggregation."""
 
-from expense_ai.ai.categorisers.base import Categoriser
-from expense_ai.ai.categorisers.context import ContextCategoriser
-from expense_ai.ai.categorisers.llm import LLMCategoriser
-from expense_ai.models.transaction import Prediction, Transaction
 from expense_config.settings import (
     ASK_THRESHOLD,
     AUTO_ACCEPT_THRESHOLD,
@@ -12,6 +8,10 @@ from expense_config.settings import (
     SUPPORTING_CONFIDENCE_ADJUSTMENT,
 )
 
+from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.ai.categorisers.context import ContextCategoriser
+from expense_ai.ai.categorisers.llm import LLMCategoriser
+from expense_ai.models.transaction import Prediction, Transaction
 
 LABEL_METHOD_ORDER = ("LEARNED", "RULE", "FUZZY", "ML", "LLM")
 LABEL_METHODS = frozenset(LABEL_METHOD_ORDER)

@@ -1,16 +1,18 @@
 """Tests for the optional ML categoriser."""
 
 from datetime import datetime
-from expense_ai.models.transaction import Transaction
-from expense_ai.ai.categorisers.ml import MLCategoriser
-from expense_ai.services.app_service import AppService
-from expense_ai.ai.pipeline import CategorisationPipeline
-from expense_ai.ai.categorisers.rule import RuleCategoriser
-from expense_ai.ai.feedback import FeedbackLearner
-from expense_ai.storage.repository import TransactionRepository
-from expense_ai.storage.database import feedback_table
+
 from sqlalchemy import insert
 from sqlalchemy.orm import Session
+
+from expense_ai.ai.categorisers.ml import MLCategoriser
+from expense_ai.ai.categorisers.rule import RuleCategoriser
+from expense_ai.ai.feedback import FeedbackLearner
+from expense_ai.ai.pipeline import CategorisationPipeline
+from expense_ai.models.transaction import Transaction
+from expense_ai.services.app_service import AppService
+from expense_ai.storage.database import feedback_table
+from expense_ai.storage.repository import TransactionRepository
 
 
 def test_training_readiness_reports_the_reason_when_data_is_insufficient(engine):

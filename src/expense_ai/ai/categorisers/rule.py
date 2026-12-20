@@ -1,13 +1,15 @@
 """Keyword rule categoriser."""
 
 import json
-from pathlib import Path
 import re
+from pathlib import Path
+
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
-from expense_ai.models.transaction import Prediction, Transaction
+
 from expense_ai.ai.categorisers.base import Categoriser
+from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.storage.database import merchant_rules_table
 
 

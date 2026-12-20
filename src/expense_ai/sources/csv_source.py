@@ -2,7 +2,9 @@
 
 from pathlib import Path
 from typing import Iterable
+
 import pandas as pd
+
 from expense_ai.models.transaction import Transaction
 from expense_ai.sources.bank_source import BankSource
 

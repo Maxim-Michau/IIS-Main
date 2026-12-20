@@ -6,9 +6,9 @@ from unittest.mock import patch
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.ai.categorisers.context import ContextCategoriser
 from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
+from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.ai.categorisers.rule import RuleCategoriser
-from expense_ai.ai.categorisers.llm import LLMCategoriser
 from expense_ai.ai.clarification import ClarificationEngine
 from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Prediction, Transaction
@@ -87,7 +87,7 @@ def test_recurrence_detector_returns_regular_pattern(engine) -> None:
     dates = [datetime(2026, 10, 1), datetime(2026, 10, 8), datetime(2026, 10, 15)]
     saved = [
         repository.add(make_transaction("Gym", date, amount))
-        for date, amount in zip(dates, (26.0, 30.0, 27.0))
+        for date, amount in zip(dates, (26.0, 30.0, 27.0), strict=True)
     ]
     detector = RecurrenceDetector(engine)
 
@@ -106,7 +106,11 @@ def test_recurrence_accepts_patterns_with_eighty_percent_regular_payments(engine
     """A small number of amount and date outliers do not hide a recurring pattern."""
     repository = TransactionRepository(engine)
     start = datetime(2026, 10, 1)
-    for offset, amount in zip((0, 7, 14, 24, 31), (100.0, 102.0, 98.0, 160.0, 105.0)):
+    for offset, amount in zip(
+        (0, 7, 14, 24, 31),
+        (100.0, 102.0, 98.0, 160.0, 105.0),
+        strict=True,
+    ):
         repository.add(make_transaction(
             "Gym", start + timedelta(days=offset), amount
         ))

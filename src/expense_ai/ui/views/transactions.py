@@ -4,6 +4,12 @@ from datetime import datetime
 
 import pandas as pd
 import streamlit as st
+from expense_config.settings import (
+    CORRECTION_HISTORY_LIMIT,
+    MAX_CATEGORY_LENGTH,
+    TRANSACTION_ACTIVITY_LIMIT,
+    TRANSACTION_PAGE_SIZE,
+)
 
 from expense_ai.models.categories import DEFAULT_CATEGORIES
 from expense_ai.ui.cache import (
@@ -22,13 +28,6 @@ from expense_ai.ui.components import (
     safe_call,
 )
 from expense_ai.ui.flash import flash
-from expense_config.settings import (
-    CORRECTION_HISTORY_LIMIT,
-    MAX_CATEGORY_LENGTH,
-    TRANSACTION_ACTIVITY_LIMIT,
-    TRANSACTION_PAGE_SIZE,
-)
-
 
 STATUS_LABELS = {
     "AUTO": "Auto",

@@ -1,6 +1,7 @@
 """Deliberately unimplemented Open Banking source."""
 
 from typing import Iterable
+
 from expense_ai.models.transaction import Transaction
 from expense_ai.sources.bank_source import BankSource
 

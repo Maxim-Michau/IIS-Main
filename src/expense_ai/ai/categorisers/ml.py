@@ -1,20 +1,22 @@
 """Machine-learning categoriser."""
 
-from pathlib import Path
-from typing import Sequence
 import logging
 import warnings
+from pathlib import Path
+from typing import Sequence
+
 import joblib
 import sklearn
+from expense_config.settings import MODEL_PATH
 from scipy import sparse
 from scipy.optimize import OptimizeWarning
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import FeatureUnion
-from sklearn.calibration import CalibratedClassifierCV
-from expense_ai.models.transaction import Prediction, Transaction
+
 from expense_ai.ai.categorisers.base import Categoriser
-from expense_config.settings import MODEL_PATH
+from expense_ai.models.transaction import Prediction, Transaction
 
 warnings.filterwarnings(
     "ignore",
@@ -65,7 +67,8 @@ class MLCategoriser(Categoriser):
         features = FeatureUnion([("char", text_vectorizer), ("word", word_vectorizer)])
         merchant_features = features.fit_transform(merchants)
         numeric = sparse.csr_matrix([
-            [self._amount_band(amount), hour / 24.0] for amount, hour in zip(amounts, hours)
+            [self._amount_band(amount), hour / 24.0]
+            for amount, hour in zip(amounts, hours, strict=True)
         ])
         base = LogisticRegression(max_iter=300, class_weight="balanced")
         counts = {category: list(categories).count(category) for category in set(categories)}

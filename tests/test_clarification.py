@@ -1,16 +1,17 @@
 """Tests for mixed-initiative decisions."""
 
 from datetime import datetime, timedelta
-from sqlalchemy import func
-from expense_ai.models.transaction import Transaction, Prediction
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
 from expense_ai.ai.clarification import ClarificationEngine
 from expense_ai.ai.pipeline import CategorisationPipeline
-from expense_ai.storage.repository import TransactionRepository
-from expense_ai.storage.database import questions_table, transactions_table
+from expense_ai.models.transaction import Prediction, Transaction
 from expense_ai.services.app_service import AppService
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-import pytest
+from expense_ai.storage.database import questions_table, transactions_table
+from expense_ai.storage.repository import TransactionRepository
 
 
 def test_threshold_decisions(engine) -> None:

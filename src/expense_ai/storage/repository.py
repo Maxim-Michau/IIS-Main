@@ -1,9 +1,10 @@
 """All transaction and application database operations."""
 
 from typing import Optional
+
 from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session
 
 from expense_ai.models.transaction import Transaction
 from expense_ai.storage.database import transactions_table

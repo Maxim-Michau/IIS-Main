@@ -1,16 +1,15 @@
 """Shared Streamlit components and safe service invocation."""
 
-from collections.abc import Callable
-from datetime import date, datetime
 import html
 import logging
 import os
-from pathlib import Path
+from collections.abc import Callable
+from datetime import date, datetime
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from typing import TypeVar
 
 import streamlit as st
-
 from expense_config.settings import (
     CONFIDENCE_HIGH_THRESHOLD,
     CONFIDENCE_LOW_THRESHOLD,
@@ -18,6 +17,7 @@ from expense_config.settings import (
     LOG_MAX_BYTES,
     ROOT_DIR,
 )
+
 from expense_ai.ui.theme import PALETTE
 
 T = TypeVar("T")

@@ -1,8 +1,9 @@
 """Tests for the offline advisor."""
 
 from datetime import datetime
-from expense_ai.models.transaction import Transaction
+
 from expense_ai.ai.advisor import Advisor
+from expense_ai.models.transaction import Transaction
 
 
 def test_advisor_offline_answer() -> None:

@@ -4,6 +4,11 @@ import calendar
 from datetime import datetime
 
 import streamlit as st
+from expense_config.settings import (
+    BUDGET_DEFAULT_LIMIT,
+    BUDGET_MAX_LIMIT,
+    BUDGET_WARNING_THRESHOLD,
+)
 from streamlit.errors import StreamlitAPIException
 
 from expense_ai.insights.insight_engine import (
@@ -12,23 +17,17 @@ from expense_ai.insights.insight_engine import (
 )
 from expense_ai.models.categories import DEFAULT_CATEGORIES
 from expense_ai.models.transaction import Transaction
+from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.components import (
     SAFE_CALL_FAILED,
     format_gbp,
     safe_call,
     status_progress,
 )
-from expense_ai.ui.cache import invalidate_data_cache
-from expense_ai.ui.flash import flash
-from expense_ai.ui.flash import show_flash
+from expense_ai.ui.flash import flash, show_flash
 from expense_ai.ui.month_selector import (
     current_month_is_partial,
     select_data_month,
-)
-from expense_config.settings import (
-    BUDGET_DEFAULT_LIMIT,
-    BUDGET_MAX_LIMIT,
-    BUDGET_WARNING_THRESHOLD,
 )
 
 

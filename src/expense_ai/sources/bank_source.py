@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from typing import Iterable
+
 from expense_ai.models.transaction import Transaction
 
 

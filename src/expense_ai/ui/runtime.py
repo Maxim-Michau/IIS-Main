@@ -1,18 +1,18 @@
 """Shared runtime resources for the Streamlit entry point and pages."""
 
-from collections.abc import Callable
 import logging
+from collections.abc import Callable
 from time import perf_counter
 
 import streamlit as st
-
-from expense_ai.ui.cache import current_data_version
-from expense_ai.ui.components import SAFE_CALL_FAILED, configure_logging, safe_call
-from expense_ai.ui.flash import show_flash
 from expense_config import settings
+
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
 from expense_ai.storage.database import create_database
+from expense_ai.ui.cache import current_data_version
+from expense_ai.ui.components import SAFE_CALL_FAILED, configure_logging, safe_call
+from expense_ai.ui.flash import show_flash
 
 logger = logging.getLogger("expense_ai.ui")
 
