@@ -73,9 +73,7 @@ def render(service: object) -> None:
     frame["Method"] = frame["method"].map(
         lambda value: METHOD_LABELS.get(str(value or "").upper(), "Other")
     )
-    frame["Status"] = frame["Status"].map(
-        lambda value: STATUS_LABELS.get(value, value.title())
-    )
+    frame["Status"] = frame["Status"].map(_status_label)
     frame["Location"] = frame["Location"].fillna("Unknown")
     filtered = _filter_transactions(frame)
     if filtered is None:
@@ -90,7 +88,7 @@ def render(service: object) -> None:
     with all_tab:
         _render_all_transactions(filtered)
     with correction_tab:
-        _render_correction(service, transactions, frame)
+        _render_correction(service, transactions, filtered)
     with activity_tab:
         _render_activity(service)
 
@@ -172,19 +170,11 @@ def _render_all_transactions(filtered: pd.DataFrame) -> None:
     max_page = max(
         1, (len(filtered) + TRANSACTION_PAGE_SIZE - 1) // TRANSACTION_PAGE_SIZE
     )
-    page = min(max(0, int(st.session_state.get("transactions-page", 0))), max_page - 1)
-    st.session_state["transactions-page"] = page
-    if len(filtered) > TRANSACTION_PAGE_SIZE:
-        previous, label, following = st.columns([1, 2, 1])
-        if previous.button("Previous", disabled=page == 0):
-            st.session_state["transactions-page"] = page - 1
-            st.rerun()
-        label.caption(f"Page {page + 1} of {max_page}")
-        if following.button("Next", disabled=page >= max_page - 1):
-            st.session_state["transactions-page"] = page + 1
-            st.rerun()
-    start = page * TRANSACTION_PAGE_SIZE
-    visible = filtered.iloc[start:start + TRANSACTION_PAGE_SIZE]
+    visible = _paginated_transactions(filtered, "transactions-page", max_page)
+    visible = visible.copy()
+    visible["Confidence"] = (
+        visible["Confidence"].fillna(0).mul(100).round().astype(int)
+    )
     st.dataframe(
         visible[columns],
         hide_index=True,
@@ -193,7 +183,7 @@ def _render_all_transactions(filtered: pd.DataFrame) -> None:
             "Date": st.column_config.DatetimeColumn("Date", format="ddd D MMM, HH:mm"),
             "Amount": st.column_config.NumberColumn("Amount", format="£%.2f"),
             "Confidence": st.column_config.ProgressColumn(
-                "Confidence", min_value=0.0, max_value=1.0, format="%.0%%",
+                "Confidence", min_value=0, max_value=100, format="%d%%",
             ),
             "id": st.column_config.NumberColumn("ID", format="%d"),
         },
@@ -215,15 +205,22 @@ def _render_correction(
 ) -> None:
     """Select a row, explain its current category, and apply a correction."""
     choices = frame.sort_values("Date", ascending=False)
+    max_page = max(
+        1, (len(choices) + TRANSACTION_PAGE_SIZE - 1) // TRANSACTION_PAGE_SIZE
+    )
+    visible = _paginated_transactions(choices, "correction-page", max_page)
+    if visible.empty:
+        st.info("No transactions match the current filters.")
+        return
     labels = {
         int(row["id"]): (
             f"{row['Merchant']} · {format_date(row['Date'])} · "
             f"{format_gbp(float(row['Amount']))}"
         )
-        for _, row in choices.iterrows()
+        for _, row in visible.iterrows()
     }
     selection = st.dataframe(
-        choices[["Date", "Merchant", "Amount", "Category", "Status"]],
+        visible[["Date", "Merchant", "Amount", "Category", "Status"]],
         hide_index=True,
         use_container_width=True,
         on_select="rerun",
@@ -232,7 +229,7 @@ def _render_correction(
     )
     selected_rows = selection.selection.rows
     selected_id = (
-        int(choices.iloc[selected_rows[0]]["id"])
+        int(visible.iloc[selected_rows[0]]["id"])
         if selected_rows else
         st.selectbox(
             "Or choose a transaction",
@@ -336,6 +333,37 @@ def _render_correction(
             _activity_table(history, service.clock())
         else:
             st.info("No history is recorded for this transaction.")
+
+
+def _paginated_transactions(
+    frame: pd.DataFrame, state_key: str, max_page: int
+) -> pd.DataFrame:
+    """Render pagination controls and return the selected transaction page."""
+    page = min(
+        max(0, int(st.session_state.get(state_key, 0))), max_page - 1
+    )
+    st.session_state[state_key] = page
+    if max_page > 1:
+        previous, label, following = st.columns([1, 2, 1])
+        if previous.button(
+            "Previous", key=f"{state_key}-previous", disabled=page == 0
+        ):
+            st.session_state[state_key] = page - 1
+            st.rerun()
+        label.caption(f"Page {page + 1} of {max_page}")
+        if following.button(
+            "Next", key=f"{state_key}-next", disabled=page >= max_page - 1
+        ):
+            st.session_state[state_key] = page + 1
+            st.rerun()
+    start = page * TRANSACTION_PAGE_SIZE
+    return frame.iloc[start:start + TRANSACTION_PAGE_SIZE]
+
+
+def _status_label(value: object) -> str:
+    """Map known statuses and safely title-case unexpected or missing values."""
+    label = str(value or "Unknown")
+    return STATUS_LABELS.get(label.upper(), label.title())
 
 
 def _render_activity(service: object) -> None:

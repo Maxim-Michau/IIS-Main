@@ -104,6 +104,11 @@ def test_chart_for_monthly_category_and_merchant_questions() -> None:
     assert merchant_chart.layout.title.text == "Top merchants"
     assert monthly_chart is not None
     assert list(monthly_chart.data[0].x) == ["2026-10", "2026-11"]
+    for chart in (category_chart, merchant_chart, monthly_chart):
+        assert all(
+            "£" in trace.hovertemplate and "%{y:,.2f}" in trace.hovertemplate
+            for trace in chart.data
+        )
 
 
 def test_advisor_recommends_grounded_savings_and_budget_status() -> None:

@@ -254,6 +254,30 @@ def _render_charts(
 ) -> None:
     """Render category, time, merchant, and location charts consistently."""
     st.subheader("Spending patterns")
+    category_fig, spending_fig, merchant_fig, location_fig = (
+        _build_dashboard_charts(frame, start_date, end_date)
+    )
+    charts = [
+        (category_fig, "Share of filtered spending by category."),
+        (spending_fig, "Daily totals and a rolling seven-day average."),
+        (merchant_fig, "The ten merchants with the highest filtered spend."),
+        (location_fig, "Filtered spend grouped by recorded location."),
+    ]
+    for index in range(0, len(charts), 2):
+        left, right = st.columns(2)
+        for column, (chart, caption) in zip(
+            (left, right), charts[index:index + 2]
+        ):
+            column.plotly_chart(chart, use_container_width=True, config=CHART_CONFIG)
+            column.caption(caption)
+
+
+def _build_dashboard_charts(
+    frame: pd.DataFrame,
+    start_date: date,
+    end_date: date,
+) -> tuple[object, object, object, object]:
+    """Build dashboard charts with currency-aware hover values."""
     category_totals = (
         frame.groupby("category", as_index=False)["amount"].sum()
         .sort_values("amount", ascending=False)
@@ -270,6 +294,9 @@ def _render_charts(
             category: category_color(category)
             for category in category_totals["category"]
         },
+    )
+    category_fig.update_traces(
+        hovertemplate="%{label}: £%{value:,.2f}<extra></extra>"
     )
     category_fig.update_layout(
         annotations=[{
@@ -301,6 +328,9 @@ def _render_charts(
         ),
         labels={"day": "Date", "amount": "Spend (£)"},
     )
+    spending_fig.update_traces(
+        hovertemplate="£%{y:,.2f}<extra></extra>"
+    )
     spending_fig.add_scatter(
         x=daily.index,
         y=daily["rolling_average"],
@@ -325,6 +355,9 @@ def _render_charts(
         title="Top merchants",
         labels={"merchant": "Merchant", "amount": "Spend (£)"},
     )
+    merchant_fig.update_traces(
+        hovertemplate="£%{x:,.2f}<extra></extra>"
+    )
     locations = (
         frame.groupby("location", as_index=False)["amount"].sum()
         .sort_values("amount", ascending=True)
@@ -337,19 +370,10 @@ def _render_charts(
         title="Spending by location",
         labels={"location": "Location", "amount": "Spend (£)"},
     )
-    charts = [
-        (category_fig, "Share of filtered spending by category."),
-        (spending_fig, "Daily totals and a rolling seven-day average."),
-        (merchant_fig, "The ten merchants with the highest filtered spend."),
-        (location_fig, "Filtered spend grouped by recorded location."),
-    ]
-    for index in range(0, len(charts), 2):
-        left, right = st.columns(2)
-        for column, (chart, caption) in zip(
-            (left, right), charts[index:index + 2]
-        ):
-            column.plotly_chart(chart, use_container_width=True, config=CHART_CONFIG)
-            column.caption(caption)
+    location_fig.update_traces(
+        hovertemplate="£%{x:,.2f}<extra></extra>"
+    )
+    return category_fig, spending_fig, merchant_fig, location_fig
 
 
 def _render_ai_insights(transactions: list[object], now: datetime) -> None:

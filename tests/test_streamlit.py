@@ -325,6 +325,88 @@ def test_transaction_search_treats_regex_characters_literally(
     assert not app.exception
 
 
+def test_transaction_confidence_is_rendered_as_a_percentage(
+    seeded_app_database,
+) -> None:
+    service, _ = seeded_app_database
+    service.repository.add(Transaction(
+        None, datetime(2026, 11, 3), 18.0, "CONFIDENCE TEST", "Confidence Test",
+        "Bristol", category="Shopping", status="CONFIRMED",
+        confidence_score=0.85,
+    ))
+    app = AppTest.from_file(f"{PAGE_PATH}/transactions.py").run(timeout=30)
+
+    frame = next(
+        item.value for item in app.dataframe
+        if "Confidence" in item.value.columns
+    )
+    displayed = frame.loc[
+        frame["Merchant"] == "Confidence Test", "Confidence"
+    ].iloc[0]
+    assert displayed == 85
+    assert not app.exception
+
+
+def test_correction_table_respects_transaction_page_limit(
+    seeded_app_database,
+) -> None:
+    service, _ = seeded_app_database
+    for index in range(settings.TRANSACTION_PAGE_SIZE + 1):
+        service.repository.add(Transaction(
+            None, datetime(2026, 11, 4) + timedelta(seconds=index),
+            float(index + 1), f"PAGE {index}", f"Page {index}",
+            "Bristol", category="Shopping", status="CONFIRMED",
+        ))
+    app = AppTest.from_file(f"{PAGE_PATH}/transactions.py").run(timeout=30)
+
+    correction_frames = [
+        item.value for item in app.dataframe
+        if {"Date", "Merchant", "Amount", "Category", "Status"}
+        .issubset(item.value.columns)
+    ]
+    assert correction_frames
+    assert max(len(frame) for frame in correction_frames) <= settings.TRANSACTION_PAGE_SIZE
+    next(
+        button for button in app.button if button.key == "correction-page-next"
+    ).click().run(timeout=30)
+    correction_table = next(
+        item.value for item in app.dataframe
+        if "Method" not in item.value.columns
+        and {"Date", "Merchant", "Amount", "Category", "Status"}
+        .issubset(item.value.columns)
+    )
+    assert "Page 0" in correction_table["Merchant"].tolist()
+    assert not app.exception
+
+
+def test_null_transaction_status_is_rendered_safely() -> None:
+    from expense_ai.ui.views.transactions import _status_label
+
+    assert _status_label(None) == "Unknown"
+
+
+def test_advisor_failure_keeps_user_and_assistant_history_balanced(
+    seeded_app_database, monkeypatch,
+) -> None:
+    from expense_ai.ui import runtime
+
+    service, _ = seeded_app_database
+    monkeypatch.setattr(runtime, "get_service", lambda: service)
+    monkeypatch.setattr(
+        service, "get_transactions",
+        lambda: (_ for _ in ()).throw(RuntimeError("database unavailable")),
+    )
+    app = AppTest.from_file(f"{PAGE_PATH}/advisor.py").run(timeout=30)
+    next(
+        button for button in app.button if button.label == "Where can I save?"
+    ).click().run(timeout=30)
+
+    history = app.session_state["advisor_history"]
+    assert [entry[0] for entry in history] == ["user", "assistant"]
+    assert history[1][1] == "I could not answer that. Please try again."
+    assert not app.exception
+
+
 def test_settings_reset_clears_seeded_app_and_reruns(
     seeded_app_database,
 ) -> None:

@@ -263,7 +263,13 @@ class Advisor:
                 frame.groupby("merchant_clean")["amount"]
                 .sum().nlargest(5).reset_index()
             )
-            return px.bar(totals, x="merchant_clean", y="amount", title="Top merchants")
+            chart = px.bar(
+                totals, x="merchant_clean", y="amount", title="Top merchants"
+            )
+            chart.update_traces(
+                hovertemplate="£%{y:,.2f}<extra></extra>"
+            )
+            return chart
         merchants = self._matched_merchant(lowered, frame)
         categories = self._matched_categories(lowered, frame)
         if merchants:
@@ -280,7 +286,9 @@ class Advisor:
         if totals.empty:
             return None
         totals["period"] = totals["period"].astype(str)
-        return px.bar(totals, x="period", y="amount", title=title)
+        chart = px.bar(totals, x="period", y="amount", title=title)
+        chart.update_traces(hovertemplate="£%{y:,.2f}<extra></extra>")
+        return chart
 
     def _frame(self) -> pd.DataFrame:
         """Build a chronological dataframe with monthly periods."""

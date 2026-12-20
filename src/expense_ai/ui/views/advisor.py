@@ -6,7 +6,13 @@ import streamlit as st
 
 from expense_ai.ai.advisor import Advisor
 from expense_ai.insights.insight_engine import InsightEngine
-from expense_ai.ui.components import format_date, format_gbp, page_header, safe_call
+from expense_ai.ui.components import (
+    SAFE_CALL_FAILED,
+    format_date,
+    format_gbp,
+    page_header,
+    safe_call,
+)
 from expense_config.settings import ADVISOR_SAVINGS_FACT_LIMIT
 
 
@@ -68,38 +74,57 @@ def _render_history() -> None:
 
 def _respond(service: object, question: str) -> None:
     """Compute one answer, chart, and transparent fact summary."""
-    st.session_state.advisor_history.append(("user", question))
-    with st.chat_message("user"):
-        st.write(question)
     transactions = safe_call(
         "Loading transactions", service.get_transactions
-    ) or []
+    )
+    if transactions is SAFE_CALL_FAILED:
+        _show_failed_response(question)
+        return
     now = service.clock()
     month = now.strftime("%Y-%m")
     budgets = safe_call(
         "Loading budgets", service.get_budgets, month
-    ) or {}
+    )
+    if budgets is SAFE_CALL_FAILED:
+        _show_failed_response(question)
+        return
     advisor = Advisor(transactions, now=now, budgets=budgets)
+    with st.spinner("Looking at your spending…"):
+        answer = advisor.answer(question)
+        chart = advisor.chart_for(question)
+        facts = _facts_for(question, transactions, budgets, now)
+    date_range = _date_range(transactions)
+    context = (
+        f"Based on {len(transactions)} transactions"
+        + (f", {date_range}." if date_range else ".")
+    )
+    st.session_state.advisor_history.extend([
+        ("user", question),
+        ("assistant", answer, chart, facts, context),
+    ])
+    with st.chat_message("user"):
+        st.write(question)
     with st.chat_message("assistant"):
-        with st.spinner("Looking at your spending…"):
-            answer = advisor.answer(question)
-            chart = advisor.chart_for(question)
-            facts = _facts_for(question, transactions, budgets, now)
         st.write(answer)
         if chart is not None:
             st.plotly_chart(chart, use_container_width=True)
-        date_range = _date_range(transactions)
-        context = (
-            f"Based on {len(transactions)} transactions"
-            + (f", {date_range}." if date_range else ".")
-        )
         st.caption(context)
         with st.expander("How I worked this out"):
             for label, value in facts.items():
                 st.write(f"**{label}:** {value}")
-    st.session_state.advisor_history.append(
-        ("assistant", answer, chart, facts, context)
-    )
+
+
+def _show_failed_response(question: str) -> None:
+    """Keep advisor conversation history balanced when required data is unavailable."""
+    message = "I could not answer that. Please try again."
+    st.session_state.advisor_history.extend([
+        ("user", question),
+        ("assistant", message, None, {}, ""),
+    ])
+    with st.chat_message("user"):
+        st.write(question)
+    with st.chat_message("assistant"):
+        st.write(message)
 
 
 def _facts_for(
