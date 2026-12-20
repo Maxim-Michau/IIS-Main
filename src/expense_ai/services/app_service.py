@@ -236,11 +236,14 @@ class AppService:
 
     def get_pending_questions(self) -> list[object]:
         """Return simulated inbox questions."""
-        self.clarification.release_questions()
         with Session(self.repository.engine) as session:
             return [dict(row) for row in session.execute(
                 select(questions_table).where(questions_table.c.status == "PENDING")
             ).mappings().all()]
+
+    def release_questions(self) -> int:
+        """Release queued questions from the once-per-run UI hook."""
+        return self.clarification.release_questions()
 
     def get_queued_question_count(self) -> int:
         """Return the number of questions waiting to be surfaced."""

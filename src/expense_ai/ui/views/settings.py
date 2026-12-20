@@ -254,14 +254,11 @@ def _render_data_settings(service: object) -> None:
 
     st.divider()
     st.subheader("Reset demo data")
-    st.warning("Reset removes saved transactions, budgets, feedback, and the model.")
+    st.caption("Reset removes saved transactions, budgets, feedback, and the model.")
     if st.button("Reset demo data", type="secondary"):
-        st.session_state["reset_confirmation"] = "reset"
+        _reset_confirmation(service, regenerate=False)
     if st.button("Regenerate demo data"):
-        st.session_state["reset_confirmation"] = "regenerate"
-    confirmation = st.session_state.get("reset_confirmation")
-    if confirmation:
-        _reset_confirmation(service, regenerate=confirmation == "regenerate")
+        _reset_confirmation(service, regenerate=True)
 
 
 def _simulate_transactions(
@@ -318,8 +315,11 @@ def _simulate_transactions(
 
 
 def _reset_confirmation(service: object, regenerate: bool) -> None:
-    """Require the explicit RESET word before clearing synthetic data."""
+    """Require explicit confirmation without retaining an open-dialog flag."""
     title = "Regenerate synthetic demo data" if regenerate else "Reset demo data"
+    dialog_id = int(st.session_state.get("_reset_dialog_id", 0)) + 1
+    st.session_state["_reset_dialog_id"] = dialog_id
+    input_key = f"confirm-reset-text-{dialog_id}"
 
     @st.dialog(title)
     def dialog() -> None:
@@ -327,53 +327,65 @@ def _reset_confirmation(service: object, regenerate: bool) -> None:
             "This permanently removes the current local demo data. "
             "Type RESET to confirm."
         )
-        typed = st.text_input("Type RESET", key="confirm-reset-text")
+        typed = st.text_input("Type RESET", key=input_key)
         cancel, confirm = st.columns(2)
-        if cancel.button("Cancel"):
-            st.session_state.pop("reset_confirmation", None)
-            st.rerun()
-        if confirm.button(
+        cancel.button(
+            "Cancel", on_click=_close_reset_confirmation, args=(input_key,)
+        )
+        confirm.button(
             "Confirm reset",
             type="primary",
             disabled=typed != "RESET",
-        ):
-            with st.spinner("Resetting local data…"):
-                result = safe_call("Resetting demo data", service.reset_demo_data)
-                if result is SAFE_CALL_FAILED:
-                    return
-                if regenerate:
-                    st.cache_resource.clear()
-                    from expense_ai.ui.runtime import get_service
-
-                    fresh_service = safe_call(
-                        "Restarting the application service", get_service
-                    )
-                    if fresh_service is SAFE_CALL_FAILED:
-                        return
-                    demo = safe_call(
-                        "Regenerating synthetic data",
-                        _load_demo_data,
-                        fresh_service,
-                    )
-                    if demo is SAFE_CALL_FAILED:
-                        return
-            st.session_state.pop("reset_confirmation", None)
-            for key in (
-                "setting_auto_threshold",
-                "setting_ask_threshold",
-                "setting_question_cap",
-            ):
-                st.session_state.pop(key, None)
-            invalidate_data_cache()
-            st.cache_resource.clear()
-            flash(
-                "Synthetic demo data regenerated."
-                if regenerate else
-                "Demo data reset.",
-                "success" if regenerate else "info",
-            )
-            st.rerun()
+            on_click=_confirm_reset,
+            args=(service, regenerate, input_key),
+        )
     dialog()
+
+
+def _close_reset_confirmation(input_key: str) -> None:
+    """Discard typed reset confirmation when Cancel is clicked."""
+    st.session_state.pop(input_key, None)
+
+
+def _confirm_reset(
+    service: object, regenerate: bool, input_key: str
+) -> None:
+    """Reset local data and refresh UI state after an explicit confirmation."""
+    with st.spinner("Resetting local data…"):
+        result = safe_call("Resetting demo data", service.reset_demo_data)
+        if result is SAFE_CALL_FAILED:
+            return
+        if regenerate:
+            st.cache_resource.clear()
+            from expense_ai.ui.runtime import get_service
+
+            fresh_service = safe_call(
+                "Restarting the application service", get_service
+            )
+            if fresh_service is SAFE_CALL_FAILED:
+                return
+            demo = safe_call(
+                "Regenerating synthetic data",
+                _load_demo_data,
+                fresh_service,
+            )
+            if demo is SAFE_CALL_FAILED:
+                return
+    st.session_state.pop(input_key, None)
+    for key in (
+        "setting_auto_threshold",
+        "setting_ask_threshold",
+        "setting_question_cap",
+    ):
+        st.session_state.pop(key, None)
+    invalidate_data_cache()
+    st.cache_resource.clear()
+    flash(
+        "Synthetic demo data regenerated."
+        if regenerate else
+        "Demo data reset.",
+        "success" if regenerate else "info",
+    )
 
 
 def _load_demo_data(service: object) -> list[object]:

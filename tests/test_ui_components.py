@@ -13,6 +13,7 @@ from expense_ai.ui.components import (
     safe_call,
     status_progress,
 )
+from expense_ai.ui.flash import flash, show_flash
 from expense_ai.ui.theme import PALETTE, category_color
 import plotly.io as pio
 
@@ -87,3 +88,38 @@ def test_category_colours_are_stable_across_charts() -> None:
     assert category_color("Groceries") == category_color("Groceries")
     assert category_color("Groceries") != category_color("Shopping")
     assert category_color("Society") == category_color("Society")
+
+
+def test_success_flashes_are_toast_only_and_other_kinds_are_inline() -> None:
+    """Success uses one toast; warning/error/info messages stay inline."""
+    class SessionState(dict):
+        __getattr__ = dict.__getitem__
+        __setattr__ = dict.__setitem__
+
+    with (
+        patch("expense_ai.ui.flash.st.toast") as toast,
+        patch("expense_ai.ui.flash.st.success") as success,
+        patch("expense_ai.ui.flash.st.warning") as warning,
+        patch(
+            "expense_ai.ui.flash.st.session_state",
+            SessionState(flash_messages=[]),
+        ),
+    ):
+        flash("Saved.")
+        show_flash()
+        toast.assert_called_once_with("Saved.")
+        success.assert_not_called()
+        warning.assert_not_called()
+
+    with (
+        patch("expense_ai.ui.flash.st.toast") as toast,
+        patch("expense_ai.ui.flash.st.warning") as warning,
+        patch(
+            "expense_ai.ui.flash.st.session_state",
+            SessionState(flash_messages=[]),
+        ),
+    ):
+        flash("Check this.", "warning")
+        show_flash()
+        toast.assert_not_called()
+        warning.assert_called_once_with("Check this.")

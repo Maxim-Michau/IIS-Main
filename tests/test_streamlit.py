@@ -1,7 +1,7 @@
 """Seeded Streamlit app smoke tests."""
 
 import importlib
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from collections.abc import Iterator
 
 import pytest
@@ -96,6 +96,50 @@ def test_app_loads_without_exceptions(seeded_app_database) -> None:
     assert not app.exception
 
 
+def test_dashboard_has_no_warning_elements(seeded_app_database) -> None:
+    app = AppTest.from_file(f"{PAGE_PATH}/dashboard.py").run(timeout=30)
+
+    assert not app.warning
+    assert not app.exception
+
+
+def test_app_loads_transactions_once_for_sidebar_and_dashboard(
+    seeded_app_database, monkeypatch,
+) -> None:
+    service, _ = seeded_app_database
+    from expense_ai.ui import runtime
+
+    calls = 0
+    original = service.get_transactions
+
+    def counted_get_transactions(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "get_transactions", counted_get_transactions)
+    monkeypatch.setattr(runtime, "get_service", lambda: service)
+    app = AppTest.from_file(APP_PATH).run(timeout=30)
+
+    assert calls == 1
+    assert not app.exception
+
+
+def test_dashboard_quick_range_reapplies_after_manual_range(
+    seeded_app_database,
+) -> None:
+    app = AppTest.from_file(f"{PAGE_PATH}/dashboard.py").run(timeout=30)
+    date_range = next(item for item in app.date_input if item.label == "Date range")
+    date_range.set_value((date(2026, 10, 1), date(2026, 10, 5))).run(timeout=30)
+    next(item for item in app.radio if item.label == "Quick range").set_value(
+        "30 days"
+    ).run(timeout=30)
+
+    selected = next(item.value for item in app.date_input if item.label == "Date range")
+    assert selected != (date(2026, 10, 1), date(2026, 10, 5))
+    assert not app.exception
+
+
 def test_empty_database_shows_welcome_and_every_page_renders(
     empty_app_database,
 ) -> None:
@@ -103,10 +147,38 @@ def test_empty_database_shows_welcome_and_every_page_renders(
     welcome = AppTest.from_file(APP_PATH).run(timeout=30)
     assert not welcome.exception
     assert any(button.label == "Load demo data" for button in welcome.button)
+    assert "reset_confirmation" not in welcome.session_state
 
     for view in ("Dashboard", "Inbox", "Transactions", "Advisor", "Budgets", "Settings"):
         page = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py").run(timeout=30)
         assert not page.exception, view
+        assert not page.warning, view
+
+
+def test_app_hides_navigation_until_transactions_exist(
+    empty_app_database, monkeypatch,
+) -> None:
+    """The empty welcome screen hides page links and restores them after data load."""
+    original_navigation = st.navigation
+    positions = []
+
+    def observe_navigation(pages, **kwargs):
+        positions.append(kwargs.get("position", "sidebar"))
+        return original_navigation(pages, **kwargs)
+
+    monkeypatch.setattr(st, "navigation", observe_navigation)
+    app = AppTest.from_file(APP_PATH).run(timeout=30)
+    assert positions[-1] == "hidden"
+
+    empty_app_database.repository.add(Transaction(
+        None, datetime(2026, 11, 1, 12), 10.0, "UNKNOWN", "Unknown",
+        "Birmingham",
+    ))
+    app.session_state["data_version"] = app.session_state["data_version"] + 1
+    app.run(timeout=30)
+
+    assert positions[-1] == "sidebar"
+    assert not app.exception
 
 
 def test_each_view_loads_without_exceptions(seeded_app_database) -> None:
@@ -115,6 +187,7 @@ def test_each_view_loads_without_exceptions(seeded_app_database) -> None:
         app = AppTest.from_file(f"{PAGE_PATH}/{view.lower()}.py")
         app.run(timeout=30)
         assert not app.exception
+        assert not app.warning, view
 
 
 def test_synthetic_walkthrough_loads_learns_undoes_and_persists(
@@ -221,6 +294,10 @@ def test_inbox_category_answer_updates_data_end_to_end(seeded_app_database) -> N
                 questions_table.c.question_type == "CATEGORY",
             )
         ).scalar_one() == "ANSWERED"
+    message = "Confirmed Unknown Shop as Groceries; updated 2 transactions."
+    assert any(message in item.value for item in app.toast)
+    assert sum(message in item.value for item in app.info) == 1
+    assert not any(message in item.value for item in app.success)
     assert not app.exception
 
 
@@ -255,12 +332,11 @@ def test_settings_reset_clears_seeded_app_and_reruns(
     service, _ = seeded_app_database
     app = AppTest.from_file(f"{PAGE_PATH}/settings.py")
     app.run(timeout=30)
+    app.session_state["_reset_dialog_id"] = 0
+    app.session_state["confirm-reset-text-1"] = "RESET"
     next(button for button in app.button if button.label == "Reset demo data").click().run(
         timeout=30
     )
-    next(
-        field for field in app.text_input if field.label == "Type RESET"
-    ).set_value("RESET").run(timeout=30)
     assert service.get_transactions()
     confirm_button = next(
         button for button in app.button if button.label == "Confirm reset"
@@ -269,6 +345,7 @@ def test_settings_reset_clears_seeded_app_and_reruns(
     confirm_button.click().run(timeout=30)
 
     assert not app.exception
+    assert any("Demo data reset." in item.value for item in app.info)
     assert service.get_transactions() == []
     with Session(service.repository.engine) as session:
         counts = {
@@ -344,6 +421,49 @@ def test_budget_form_saves_a_month_specific_limit(seeded_app_database) -> None:
     )
     assert record["month"] == "2026-11"
     assert record["monthly_limit"] == 125.0
+    assert not app.exception
+
+
+def test_budget_delete_cancel_closes_the_dialog(seeded_app_database) -> None:
+    app = AppTest.from_file(f"{PAGE_PATH}/budgets.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Delete").click().run(
+        timeout=30
+    )
+    assert any(button.label == "Cancel" for button in app.button)
+    next(button for button in app.button if button.label == "Cancel").click().run(
+        timeout=30
+    )
+
+    assert not any(button.label == "Cancel" for button in app.button)
+    assert not app.exception
+
+
+def test_settings_reset_dialog_uses_no_persistent_reopen_flag(
+    seeded_app_database,
+) -> None:
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Reset demo data").click().run(
+        timeout=30
+    )
+
+    assert "reset_confirmation" not in app.session_state
+    assert any(field.label == "Type RESET" for field in app.text_input)
+    assert not app.exception
+
+
+def test_settings_reset_cancel_closes_dialog(seeded_app_database) -> None:
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Reset demo data").click().run(
+        timeout=30
+    )
+    next(button for button in app.button if button.label == "Cancel").click().run(
+        timeout=30
+    )
+    assert not any(field.label == "Type RESET" for field in app.text_input)
+    next(
+        slider for slider in app.slider if slider.label == "Auto-accept threshold"
+    ).set_value(0.9).run(timeout=30)
+    assert not any(field.label == "Type RESET" for field in app.text_input)
     assert not app.exception
 
 
@@ -485,12 +605,11 @@ def test_reset_clears_session_slider_values(
     next(button for button in app.button if button.label == "Save AI behaviour").click().run(
         timeout=30
     )
+    app.session_state["_reset_dialog_id"] = 0
+    app.session_state["confirm-reset-text-1"] = "RESET"
     next(button for button in app.button if button.label == "Reset demo data").click().run(
         timeout=30
     )
-    next(field for field in app.text_input if field.label == "Type RESET").set_value(
-        "RESET"
-    ).run(timeout=30)
     next(button for button in app.button if button.label == "Confirm reset").click().run(
         timeout=30
     )
@@ -573,9 +692,41 @@ def test_budget_insight_can_be_handled_and_undone_in_fragment(
     handled = service.get_handled_insights()
     assert handled
     assert not app.exception
+    assert any("Insight saved to Handled." in item.value for item in app.toast)
     next(button for button in app.button if button.label == "Undo").click().run(
         timeout=30
     )
     assert not service.get_handled_insights()
     assert service.get_pending_insights()
+    assert not app.exception
+    assert any("Insight returned to your list." in item.value for item in app.info)
+    all_insights = service.get_pending_insights() + service.get_handled_insights()
+    titles = [item["title"] for item in all_insights]
+    assert len(titles) == len(set(titles))
+
+
+def test_budget_insights_include_over_and_nearly_at_limit_statuses(
+    seeded_app_database, monkeypatch,
+) -> None:
+    """Budget-generated insight cards include over-limit and warning statuses."""
+    service, _ = seeded_app_database
+    service.clock = lambda: datetime(2026, 11, 25, 12)
+    service.save_budget("Takeaways", 100.0, "2026-11")
+    service.repository.add(Transaction(
+        None, datetime(2026, 11, 12), 120.0,
+        "DELIVEROO", "Deliveroo", "Birmingham",
+        category="Takeaways", status="CONFIRMED",
+    ))
+    service.repository.add(Transaction(
+        None, datetime(2026, 11, 15), 85.0,
+        "TESCO", "Tesco", "Birmingham",
+        category="Groceries", status="CONFIRMED",
+    ))
+    monkeypatch.setattr("expense_ai.ui.runtime.get_service", lambda: service)
+
+    app = AppTest.from_file(f"{PAGE_PATH}/budgets.py").run(timeout=30)
+    titles = {item["title"] for item in service.get_pending_insights()}
+
+    assert any("Over budget" in title and "Takeaways" in title for title in titles)
+    assert any("Nearly at limit" in title and "Groceries" in title for title in titles)
     assert not app.exception

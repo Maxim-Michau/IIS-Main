@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
+from expense_ai.ui.cache import get_cached_transactions
 from expense_ai.ui.flash import flash
 from expense_ai.ui.runtime import get_service
 from expense_ai.ui.theme import inject_css
@@ -32,17 +33,22 @@ pages = [
     st.Page(page_directory / "budgets.py", title="Budgets", icon=":material/savings:"),
     st.Page(page_directory / "settings.py", title="Settings", icon=":material/settings:"),
 ]
-navigation = st.navigation(pages)
-
-st.sidebar.title("expense-ai")
-st.sidebar.caption("Student spending, made clearer")
+safe_call("Releasing queued questions", service.release_questions)
 pending = safe_call("Loading inbox questions", service.get_pending_questions)
 if pending is SAFE_CALL_FAILED:
     pending = []
-st.sidebar.markdown(f"**Inbox · {len(pending)} need an answer**")
-transactions = safe_call("Loading transactions", service.get_transactions)
+transactions = safe_call(
+    "Loading transactions", get_cached_transactions, service
+)
 if transactions is SAFE_CALL_FAILED:
     transactions = []
+navigation = st.navigation(
+    pages, position="sidebar" if transactions else "hidden"
+)
+
+st.sidebar.title("expense-ai")
+st.sidebar.caption("Student spending, made clearer")
+st.sidebar.markdown(f"**Inbox · {len(pending)} need an answer**")
 if transactions:
     first = min(item.timestamp for item in transactions)
     last = max(item.timestamp for item in transactions)

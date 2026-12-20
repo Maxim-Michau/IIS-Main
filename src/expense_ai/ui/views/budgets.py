@@ -223,7 +223,7 @@ def _delete_budget_dialog(
         )
         cancel, confirm = st.columns(2)
         if cancel.button("Cancel"):
-            return
+            st.rerun()
         if confirm.button("Delete budget", type="primary"):
             with st.spinner("Deleting the budget…"):
                 result = safe_call(
@@ -248,7 +248,9 @@ def _render_insights(
         service.repository.engine,
         now=service.clock(),
     )
-    for title, explanation, saving in _generated_insights(engine, transactions):
+    for title, explanation, saving in _generated_insights(
+        engine, transactions, month
+    ):
         engine.store_actions(title, explanation, saving)
     st.subheader("Spending insights")
     pending = safe_call(
@@ -312,12 +314,22 @@ def _render_insights(
 
 
 def _generated_insights(
-    engine: InsightEngine, transactions: list[Transaction]
+    engine: InsightEngine, transactions: list[Transaction], month: str
 ) -> list[tuple[str, str, float]]:
     """Convert insights into unique persistent cards."""
     if not transactions:
         return []
     cards = [("Takeaway trend", engine.takeaway_trend(transactions), 0.0)]
+    year, month_number = (int(value) for value in month.split("-"))
+    for warning in engine.budget_warnings(transactions, year, month_number):
+        category = warning.split(":", maxsplit=1)[0]
+        if "over the £" in warning:
+            title = f"Over budget: {category} · {month}"
+        elif "80% of your" in warning:
+            title = f"Nearly at limit: {category} · {month}"
+        else:
+            title = f"Budget alert: {category} · {month}"
+        cards.append((title, warning, 0.0))
     cards.extend(
         (
             f"Anomaly: {message.split(' has ', 1)[0]}",

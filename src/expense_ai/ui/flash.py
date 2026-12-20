@@ -16,5 +16,7 @@ def show_flash() -> None:
     """Display and clear queued messages at the top of the current page."""
     messages = st.session_state.pop("flash_messages", [])
     for message, kind in messages:
-        st.toast(message)
-        getattr(st, kind)(message)
+        if kind == "success":
+            st.toast(message)
+        else:
+            getattr(st, kind)(message)

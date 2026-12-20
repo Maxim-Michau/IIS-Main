@@ -10,7 +10,7 @@ from expense_ai.insights.insight_engine import InsightEngine
 from expense_ai.ui.cache import (
     cached_transaction_frame,
     current_data_version,
-    transaction_records,
+    get_cached_transactions,
 )
 from expense_ai.ui.components import (
     empty_state,
@@ -38,6 +38,7 @@ CHART_CONFIG = {
     "modeBarButtonsToRemove": ["lasso2d", "select2d"],
     "responsive": True,
 }
+CUSTOM_RANGE_LABEL = "Custom"
 
 
 def render(service: object) -> None:
@@ -47,7 +48,9 @@ def render(service: object) -> None:
         "A clear view of where your money goes and where you could save.",
         ":material/dashboard:",
     )
-    transactions = safe_call("Loading transactions", service.get_transactions) or []
+    transactions = safe_call(
+        "Loading transactions", get_cached_transactions, service
+    ) or []
     if not transactions:
         empty_state(
             "📊",
@@ -58,9 +61,7 @@ def render(service: object) -> None:
         )
         return
 
-    frame = cached_transaction_frame(
-        transaction_records(transactions), current_data_version()
-    )
+    frame = cached_transaction_frame(current_data_version())
     frame = frame.rename(columns={
         "merchant_clean": "merchant",
     })
@@ -76,29 +77,28 @@ def render(service: object) -> None:
 
     minimum_date = frame["timestamp"].dt.date.min()
     maximum_date = min(frame["timestamp"].dt.date.max(), now.date())
-    quick_range = st.segmented_control(
-        "Quick range",
-        options=list(DASHBOARD_QUICK_RANGES),
-        default=f"{DASHBOARD_DEFAULT_RANGE_DAYS} days",
-        key="dashboard_quick_range",
-    )
     default_range = f"{DASHBOARD_DEFAULT_RANGE_DAYS} days"
-    selected_range = quick_range or default_range
-    if st.session_state.get("_dashboard_last_range") != selected_range:
-        days = DASHBOARD_QUICK_RANGES[selected_range]
-        start = minimum_date if days is None else max(
-            minimum_date, maximum_date - timedelta(days=days - 1)
+    st.session_state.setdefault("dashboard_quick_range", default_range)
+    if "dashboard_date_range" not in st.session_state:
+        st.session_state["dashboard_date_range"] = _quick_range_dates(
+            default_range, minimum_date, maximum_date
         )
-        st.session_state["dashboard_date_range"] = (start, maximum_date)
-        st.session_state["_dashboard_last_range"] = selected_range
+    st.radio(
+        "Quick range",
+        options=[*DASHBOARD_QUICK_RANGES, CUSTOM_RANGE_LABEL],
+        horizontal=True,
+        key="dashboard_quick_range",
+        on_change=_apply_quick_range,
+        args=(minimum_date, maximum_date),
+    )
     columns = st.columns([1.5, 1])
     with columns[0]:
         date_range = st.date_input(
             "Date range",
-            value=st.session_state["dashboard_date_range"],
             min_value=minimum_date,
             max_value=maximum_date,
             key="dashboard_date_range",
+            on_change=_mark_custom_range,
             help="Choose the transactions included in the dashboard.",
         )
     with columns[1]:
@@ -211,6 +211,34 @@ def _month_spend_comparison(
     current_total = float(frame.loc[current_mask, "amount"].sum())
     previous_total = float(frame.loc[previous_mask, "amount"].sum())
     return current_total, previous_total, current_total - previous_total
+
+
+def _quick_range_dates(
+    selected_range: str,
+    minimum_date: date,
+    maximum_date: date,
+) -> tuple[date, date]:
+    days = DASHBOARD_QUICK_RANGES[selected_range]
+    start = minimum_date if days is None else max(
+        minimum_date, maximum_date - timedelta(days=days - 1)
+    )
+    return start, maximum_date
+
+
+def _apply_quick_range(
+    minimum_date: date, maximum_date: date
+) -> None:
+    """Always replace the custom range when a quick range is selected."""
+    selected_range = st.session_state.get("dashboard_quick_range")
+    if selected_range in DASHBOARD_QUICK_RANGES:
+        st.session_state["dashboard_date_range"] = _quick_range_dates(
+            selected_range, minimum_date, maximum_date
+        )
+
+
+def _mark_custom_range() -> None:
+    """Mark the quick-range control as custom after manual date selection."""
+    st.session_state["dashboard_quick_range"] = CUSTOM_RANGE_LABEL
 
 
 def _format_signed_gbp(value: float) -> str:
@@ -363,6 +391,7 @@ def _clear_filters() -> None:
     """Restore the dashboard's default filter state."""
     st.session_state.pop("dashboard_categories", None)
     st.session_state.pop("dashboard_date_range", None)
-    st.session_state.pop("_dashboard_last_range", None)
-    st.session_state["dashboard_quick_range"] = "30 days"
+    st.session_state["dashboard_quick_range"] = (
+        f"{DASHBOARD_DEFAULT_RANGE_DAYS} days"
+    )
     st.rerun()

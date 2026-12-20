@@ -9,8 +9,8 @@ from expense_ai.models.categories import DEFAULT_CATEGORIES
 from expense_ai.ui.cache import (
     cached_transaction_frame,
     current_data_version,
+    get_cached_transactions,
     invalidate_data_cache,
-    transaction_records,
 )
 from expense_ai.ui.components import (
     SAFE_CALL_FAILED,
@@ -55,13 +55,13 @@ def render(service: object) -> None:
         "Search, review, and correct the decisions made about your spending.",
         ":material/receipt_long:",
     )
-    transactions = safe_call("Loading transactions", service.get_transactions) or []
+    transactions = safe_call(
+        "Loading transactions", get_cached_transactions, service
+    ) or []
     if not transactions:
         st.info("No transactions yet.")
         return
-    frame = cached_transaction_frame(
-        transaction_records(transactions), current_data_version()
-    ).rename(columns={
+    frame = cached_transaction_frame(current_data_version()).rename(columns={
         "timestamp": "Date",
         "merchant_clean": "Merchant",
         "amount": "Amount",

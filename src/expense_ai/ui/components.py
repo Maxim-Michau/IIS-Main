@@ -162,29 +162,6 @@ def empty_state(
                 safe_call(action_label, on_click)
 
 
-def confirm_dialog(
-    title: str, message: str, confirm_label: str,
-    on_confirm: Callable[[], object],
-) -> None:
-    """Ask for confirmation in a dialog, with a checkbox fallback."""
-    if hasattr(st, "dialog"):
-        if st.button(f"{confirm_label}…"):
-            @st.dialog(title)
-            def confirmation() -> None:
-                st.write(message)
-                if st.button("Cancel", key=f"{confirm_label}-cancel"):
-                    return
-                if st.button(confirm_label, type="primary",
-                              key=f"{confirm_label}-confirm"):
-                    safe_call(confirm_label, on_confirm)
-
-            confirmation()
-        return
-    confirmed = st.checkbox(f"Confirm: {message}")
-    if st.button(confirm_label, disabled=not confirmed):
-        safe_call(confirm_label, on_confirm)
-
-
 def format_gbp(value: float) -> str:
     """Format a monetary value consistently as UK pounds."""
     amount = float(value)

@@ -267,6 +267,27 @@ def test_not_sure_lowers_question_priority_and_keeps_it_open(engine) -> None:
     assert service.get_activity_log(transaction.id)[0]["event_type"] == "NOT_SURE"
 
 
+def test_reading_pending_questions_does_not_release_queued_questions(engine) -> None:
+    """Pending-question reads are side-effect free; release is an explicit hook."""
+    service = AppService(engine, CategorisationPipeline([]))
+    transaction = service.repository.add(Transaction(
+        None, datetime.now(), 12.0, "UNKNOWN", "Unknown", "Birmingham",
+        category="Other", confidence_score=0.4,
+    ))
+    service.clarification._create_question(
+        transaction, "CATEGORY", "What category?", ["Groceries"]
+    )
+
+    assert service.get_pending_questions() == []
+    with Session(engine) as session:
+        assert session.execute(
+            select(questions_table.c.status)
+        ).scalar_one() == "QUEUED"
+
+    service.release_questions()
+    assert len(service.get_pending_questions()) == 1
+
+
 def test_location_question_uses_merchant_history_and_targets_one_transaction(engine) -> None:
     """Unusual locations use merchant history, and answers affect only the asked row."""
     service = AppService(engine, CategorisationPipeline([]))
