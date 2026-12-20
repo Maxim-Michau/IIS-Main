@@ -3,6 +3,7 @@
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
+import random
 from types import SimpleNamespace
 from typing import Any
 import tempfile
@@ -15,6 +16,7 @@ from sqlalchemy import create_engine
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
 from expense_ai.services.pipeline_factory import build_pipeline
+from expense_ai.ai.categorisers.rule import RuleCategoriser
 from expense_ai.sources.synthetic import SyntheticBankSource
 from expense_ai.storage.database import metadata, questions_table
 
@@ -68,17 +70,25 @@ def run_time_holdout(
     pipeline_stage: str = "context",
     with_mcc: bool = True,
     apply_feedback: bool = True,
+    seed: int | None = None,
 ) -> dict[str, Any]:
     """Train only on the earlier time slice and score the later slice once."""
-    from expense_config.settings import EVALUATION_SEED, EVALUATION_TRAIN_RATIO
+    from expense_config.settings import (
+        AUTO_ACCEPT_THRESHOLD,
+        EVALUATION_END_DATE,
+        EVALUATION_SEED,
+        EVALUATION_TRAIN_RATIO,
+        EVALUATION_UNSEEN_MERCHANT_SHARE,
+    )
     from expense_ai.storage.database import (
         feedback_table, merchant_rules_table, transactions_table,
     )
 
-    fixed_end = end_date or date.today()
+    fixed_end = end_date or EVALUATION_END_DATE
+    evaluation_seed = EVALUATION_SEED if seed is None else seed
     all_transactions = sorted(
         SyntheticBankSource(
-            seed=EVALUATION_SEED, months=months, end_date=fixed_end
+            seed=evaluation_seed, months=months, end_date=fixed_end
         ).fetch_transactions(),
         key=lambda item: item.timestamp,
     )
@@ -91,6 +101,27 @@ def run_time_holdout(
     heldout = [item for item in all_transactions if item.timestamp.date() >= split_date]
     if not training or not heldout:
         raise ValueError("The evaluation dataset must contain training and held-out rows.")
+
+    training_merchants = {item.merchant_clean for item in training}
+    unseen_merchants = {
+        "Eating Out": ("SQ *ORBIT NOODLES", "Orbit Noodles"),
+        "Shopping": ("PAYPAL *CEDAR SUPPLY", "Cedar Supply"),
+        "Groceries": ("NORTHLINE MARKET 884", "Northline Market"),
+        "Transport": ("RIDEHAIL CITY 804", "Ridehail City"),
+        "Subscriptions": ("PIXEL STREAM PLUS", "Pixel Stream Plus"),
+        "Education": ("SQ *MOSAIC WORKSHOP", "Mosaic Workshop"),
+        "Health & Fitness": ("PAYPAL *MOTION STUDIO", "Motion Studio"),
+    }
+    unseen_rng = random.Random(evaluation_seed + 104729)
+    eligible = [
+        index for index, item in enumerate(heldout)
+        if item.true_category in unseen_merchants
+    ]
+    unseen_count = round(len(heldout) * EVALUATION_UNSEEN_MERCHANT_SHARE)
+    unseen_indexes = set(unseen_rng.sample(eligible, min(unseen_count, len(eligible))))
+    for index in unseen_indexes:
+        item = heldout[index]
+        item.merchant_raw, item.merchant_clean = unseen_merchants[item.true_category]
 
     source_ids = {id(item): index for index, item in enumerate(all_transactions, 1)}
     if not with_mcc:
@@ -181,22 +212,56 @@ def run_time_holdout(
             name: {"transactions": 0, "correct": 0, "accuracy": None}
             for name in ("RULE", "LEARNED", "FUZZY", "ML", "CONTEXT", "RECURRENCE", "LLM")
         }
+        confidences_correct: list[float] = []
+        confidences_wrong: list[float] = []
+        auto_correct = 0
+        auto_count = 0
+        ask_count = 0
         overall_correct = 0
+        known_correct = known_count = 0
+        unseen_correct = unseen_total = 0
+        unknown_correct = unknown_total = 0
+        unknown_rule = RuleCategoriser().rules
         for transaction in heldout:
             truth = transaction.true_category
             prediction = pipeline.categorise(transaction)
+            correct = prediction.category == truth
+            overall_correct += int(correct)
             method = prediction.method
             if method in per_method:
                 bucket = per_method[method]
                 bucket["transactions"] = int(bucket["transactions"]) + 1
-                is_correct = prediction.category == truth
-                bucket["correct"] = int(bucket["correct"]) + int(is_correct)
+                bucket["correct"] = int(bucket["correct"]) + int(correct)
             else:
                 bucket = per_method["CONTEXT"]
                 bucket["transactions"] = int(bucket["transactions"]) + 1
-                is_correct = prediction.category == truth
-                bucket["correct"] = int(bucket["correct"]) + int(is_correct)
-            overall_correct += int(prediction.category == truth)
+                bucket["correct"] = int(bucket["correct"]) + int(correct)
+            confidence = prediction.confidence_score
+            if correct:
+                confidences_correct.append(confidence)
+            else:
+                confidences_wrong.append(confidence)
+            if confidence >= AUTO_ACCEPT_THRESHOLD:
+                auto_count += 1
+                auto_correct += int(correct)
+            else:
+                ask_count += 1
+            is_unseen = transaction.merchant_clean not in training_merchants
+            if is_unseen:
+                unseen_total += 1
+                unseen_correct += int(correct)
+            else:
+                known_count += 1
+                known_correct += int(correct)
+            is_unknown_merchant = not any(
+                RuleCategoriser._matches(
+                    transaction.merchant_clean.casefold(), pattern
+                )
+                for pattern in unknown_rule
+            )
+            if is_unknown_merchant:
+                unknown_total += 1
+                unknown_correct += int(correct)
         for bucket in per_method.values():
             count = int(bucket["transactions"])
             if count:
@@ -227,13 +292,40 @@ def run_time_holdout(
             "pipeline_stage": pipeline_stage,
             "with_mcc": with_mcc,
             "apply_feedback": apply_feedback,
-            "seed": EVALUATION_SEED,
+            "seed": evaluation_seed,
             "date_start": all_transactions[0].timestamp.date().isoformat(),
             "date_end": all_transactions[-1].timestamp.date().isoformat(),
             "split_date": split_date.isoformat(),
             "training_rows": training_row_count,
             "heldout_rows": len(heldout),
             "overall_accuracy": overall_correct / len(heldout),
+            "auto_accept_rate": auto_count / len(heldout),
+            "ask_rate": ask_count / len(heldout),
+            "auto_accept_precision": (
+                auto_correct / auto_count if auto_count else None
+            ),
+            "mean_confidence_correct": (
+                sum(confidences_correct) / len(confidences_correct)
+                if confidences_correct else None
+            ),
+            "mean_confidence_wrong": (
+                sum(confidences_wrong) / len(confidences_wrong)
+                if confidences_wrong else None
+            ),
+            "known_merchant_accuracy": (
+                known_correct / known_count if known_count else None
+            ),
+            "known_merchant_rows": known_count,
+            "unseen_merchant_accuracy": (
+                unseen_correct / unseen_total if unseen_total else None
+            ),
+            "unseen_merchant_rows": unseen_total,
+            "unknown_merchant_accuracy": (
+                unknown_correct / unknown_total if unknown_total else None
+            ),
+            "unknown_merchant_rows": unknown_total,
+            "ask_count": ask_count,
+            "heldout_mcc_inputs": tuple(item.mcc for item in heldout),
             "per_method": per_method,
             "training_input_ids": sorted(training_ids),
             "heldout_transaction_ids": sorted(heldout_source_ids),

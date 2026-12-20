@@ -18,7 +18,8 @@ from expense_ai.ai.categorisers.fuzzy import FuzzyMerchantCategoriser
 from expense_ai.ai.categorisers.recurrence import RecurrenceDetector
 from expense_ai.ai.categorisers.base import Categoriser
 from expense_ai.sources.synthetic import SyntheticBankSource
-from scripts.evaluate import ABLATIONS, render_report
+from scripts.evaluate import ABLATIONS, evaluate, render_report
+from expense_config import settings
 
 
 def test_simulated_user_answers_only_matching_question_types() -> None:
@@ -92,6 +93,73 @@ def test_mcc_ablation_changes_a_crafted_prediction() -> None:
 
     assert with_mcc.category == "Eating Out"
     assert without_mcc.category == "Other"
+    assert with_mcc.confidence_score != without_mcc.confidence_score
+
+
+def test_evaluation_uses_a_fixed_end_date() -> None:
+    assert settings.EVALUATION_END_DATE == date(2026, 6, 30)
+
+
+def test_mcc_ablation_records_distinct_inputs_and_unseen_metrics() -> None:
+    with_mcc = run_time_holdout(
+        months=2, end_date=date(2026, 6, 30), pipeline_stage="context",
+        with_mcc=True, apply_feedback=False,
+    )
+    without_mcc = run_time_holdout(
+        months=2, end_date=date(2026, 6, 30), pipeline_stage="context",
+        with_mcc=False, apply_feedback=False,
+    )
+
+    assert any(value is not None for value in with_mcc["heldout_mcc_inputs"])
+    assert set(without_mcc["heldout_mcc_inputs"]) == {None}
+    assert with_mcc["unknown_merchant_rows"] > 0
+    for metric in (
+        "auto_accept_rate", "ask_rate", "auto_accept_precision",
+        "mean_confidence_correct", "mean_confidence_wrong",
+    ):
+        assert metric in with_mcc
+
+
+def test_evaluation_report_is_reproducible_for_a_fixed_seed(monkeypatch) -> None:
+    calls = []
+
+    def fixed_holdout(**kwargs):
+        calls.append(kwargs)
+        return {
+            "seed": kwargs["seed"],
+            "date_start": "2026-01-01",
+            "date_end": "2026-06-30",
+            "split_date": "2026-05-01",
+            "training_rows": 10,
+            "heldout_rows": 5,
+            "overall_accuracy": 0.8,
+            "auto_accept_rate": 0.4,
+            "ask_rate": 0.6,
+            "auto_accept_precision": 0.9,
+            "mean_confidence_correct": 0.8,
+            "mean_confidence_wrong": 0.3,
+            "known_merchant_accuracy": 0.9,
+            "known_merchant_rows": 4,
+            "unseen_merchant_accuracy": 0.4,
+            "unseen_merchant_rows": 1,
+            "unknown_merchant_accuracy": 0.4,
+            "unknown_merchant_rows": 2,
+            "ask_count": 3,
+            "pending_backlog": 2,
+            "queued_backlog": 1,
+            "answers_applied": 3,
+            "feedback_drained": True,
+            "per_method": {"RULE": {
+                "transactions": 5, "correct": 4, "accuracy": 0.8,
+            }},
+        }
+
+    monkeypatch.setattr("scripts.evaluate.run_time_holdout", fixed_holdout)
+    first = render_report(evaluate(seeds=(7,)))
+    second = render_report(evaluate(seeds=(7,)))
+    assert calls
+    assert all(call["end_date"] == date(2026, 6, 30) for call in calls)
+    assert first.encode("utf-8") == second.encode("utf-8")
 
 
 def test_pipeline_short_circuit_matches_full_synthetic_cascade() -> None:
@@ -169,13 +237,44 @@ def test_evaluation_report_groups_all_ablation_rows_before_method_details() -> N
                 "training_rows": 10,
                 "heldout_rows": 5,
                 "overall_accuracy": 0.8,
+                "overall_accuracy_min": 0.8,
+                "overall_accuracy_max": 0.8,
+                "auto_accept_rate": 0.4,
+                "auto_accept_rate_min": 0.4,
+                "auto_accept_rate_max": 0.4,
+                "ask_rate": 0.6,
+                "ask_rate_min": 0.6,
+                "ask_rate_max": 0.6,
+                "auto_accept_precision": 0.9,
+                "auto_accept_precision_min": 0.9,
+                "auto_accept_precision_max": 0.9,
+                "mean_confidence_correct": 0.8,
+                "mean_confidence_correct_min": 0.8,
+                "mean_confidence_correct_max": 0.8,
+                "mean_confidence_wrong": 0.3,
+                "mean_confidence_wrong_min": 0.3,
+                "mean_confidence_wrong_max": 0.3,
+                "known_merchant_accuracy": 0.9,
+                "known_merchant_accuracy_min": 0.9,
+                "known_merchant_accuracy_max": 0.9,
+                "unseen_merchant_accuracy": 0.4,
+                "unseen_merchant_accuracy_min": 0.4,
+                "unseen_merchant_accuracy_max": 0.4,
+                "unknown_merchant_accuracy": 0.4,
+                "unknown_merchant_accuracy_min": 0.4,
+                "unknown_merchant_accuracy_max": 0.4,
+                "known_merchant_rows": 4,
+                "unseen_merchant_rows": 1,
+                "unknown_merchant_rows": 2,
+                "questions_delta_vs_rules_only": 0,
                 "pending_backlog": 2,
                 "queued_backlog": 1,
-                "per_method": {"RULE": {"transactions": 5, "accuracy": 0.8}},
+                "per_method": {"RULE": {
+                    "transactions": 5, "correct": 4, "accuracy": 0.8,
+                }},
             }
     report = render_report({
-        "generated_on": "2026-01-01",
-        "seed": 7,
+        "seeds": (7,),
         "date_start": "2025-07-01",
         "date_end": "2025-12-31",
         "split_date": "2025-11-01",
@@ -191,6 +290,7 @@ def test_evaluation_report_groups_all_ablation_rows_before_method_details() -> N
             "feedback_drained": True,
         },
     })
-    summary, method_results = report.split("**Rules only · MCC on method results**")
+    summary = report.split("## Known and unseen merchants")[0]
+    method_results = report.split("## Per-method results")[1]
     assert summary.count("| Rules") == len(ABLATIONS) * 2
-    assert method_results.count("· MCC") + 1 == len(ABLATIONS) * 2
+    assert method_results.count("· MCC") == len(ABLATIONS) * 2

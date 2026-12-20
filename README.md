@@ -84,9 +84,9 @@ docs/                          Evaluation evidence and screenshot instructions
 
 ## Evaluation summary
 
-The regenerated [`evaluation_results.md`](docs/evaluation_results.md) uses seed `7`, transaction dates `2026-07-01`–`2026-12-19`, 524 training rows, and 165 time-held-out rows. On this synthetic holdout, Rules only scored **81.82%**, Rules + fuzzy **81.82%**, Rules + fuzzy + ML **89.09%**, and adding context/recurrence remained **89.09%**. The aggregate MCC-on and MCC-off results happened to match for each ablation; a crafted regression test verifies that removing MCC can change a prediction.
+[`docs/evaluation_results.md`](docs/evaluation_results.md) reports three fixed seeds (`7`, `11`, `23`) over `2026-01-01`–`2026-06-30` (mean ± half-range across seeds). Accuracy was **64.19% ± 2.29 pp** for Rules only and Rules + fuzzy, and **74.29% ± 1.71 pp** for Rules + fuzzy + ML; adding context/recurrence did not change category accuracy. On 63 rule-unknown transactions per seed, MCC on/off accuracy was **28.13% ± 3.41 pp** in both arms. MCC changed mean confidence slightly but did not change auto-accept rate or precision; context remains a supporting signal because it did not improve unseen-merchant accuracy. Auto-accepted predictions had **100.00%** precision at a **64.19%** auto-accept rate; **35.81%** would generate a question. On unseen merchants, Rules only scored **0.00%**, while ML and the full cascade scored **32.38% ± 5.71 pp**.
 
-In the full-cascade feedback simulation, held-out accuracy was **100.00%** versus **89.09%** without feedback. The feedback arm applied 157 answers and drained its pending and queued questions; the no-feedback arm ended with 251 pending and 0 queued. These are measurements of generated data, not evidence of performance on real bank transactions. Per-method counts and the complete setup are in the evaluation report.
+With simulated feedback, held-out accuracy averaged **85.90%**, versus **74.29%** without feedback. The feedback run applied an average of 156 training answers and drained its queue; the no-feedback run averaged 275 pending and 0 queued questions. **Limitations:** synthetic transactions and three fixed seeds only; these results are not evidence of performance on real bank data. Per-method counts and setup are in the evaluation report.
 
 ## Limitations and verification
 

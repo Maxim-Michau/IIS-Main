@@ -1,6 +1,7 @@
 """Central settings for expense-ai."""
 
 from pathlib import Path
+from datetime import date
 from dotenv import load_dotenv
 import os
 
@@ -87,6 +88,10 @@ CONTROLLABLE_CATEGORIES = (
 )
 SAVINGS_REDUCTION_RATE = 0.10
 EVALUATION_SEED = 7
+EVALUATION_SEEDS = (7, 11, 23)
+EVALUATION_END_DATE = date(2026, 6, 30)
+EVALUATION_UNSEEN_MERCHANT_SHARE = 0.20
+EVALUATION_MIN_METHOD_EXAMPLES = 10
 EVALUATION_TRAIN_RATIO = 0.80
 LOG_MAX_BYTES = 1_000_000
 LOG_BACKUP_COUNT = 3
