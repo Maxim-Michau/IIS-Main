@@ -1,7 +1,7 @@
 """Seeded Streamlit app smoke tests."""
 
 import importlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections.abc import Iterator
 
 import pytest
@@ -13,6 +13,8 @@ from expense_ai.ai.pipeline import CategorisationPipeline
 from expense_ai.models.transaction import Transaction
 from expense_ai.services.app_service import AppService
 from expense_ai.sources.synthetic import SyntheticBankSource
+from expense_ai.ui.views.inbox import _simulate_transactions as simulate_inbox
+from expense_ai.ui.views.settings import _simulate_transactions
 from expense_ai.storage.database import create_database
 from expense_ai.storage.database import metadata
 from sqlalchemy import func, select
@@ -376,6 +378,180 @@ def test_settings_simulation_uses_synthetic_source_and_selected_count(
     added = service.get_transactions()[before:]
     assert len(added) == 4
     assert all(item.source == "SYNTHETIC" for item in added)
+    assert not app.exception
+
+
+def test_scenario_simulation_is_distinct_and_never_duplicates(
+    seeded_app_database,
+) -> None:
+    """New-merchant and holiday simulation change data and avoid duplicate rows."""
+    service, _ = seeded_app_database
+    fixed_now = datetime(2026, 6, 30, 12)
+    service.clock = lambda: fixed_now
+    service.clarification.clock = service.clock
+    existing = service.get_transactions()
+    existing_merchants = {item.merchant_clean for item in existing}
+
+    new_rows = _simulate_transactions(service, 4, "New merchants")
+    assert new_rows
+    assert all(item.merchant_clean not in existing_merchants for item in new_rows)
+    assert any(
+        item.merchant_raw.startswith(("PAYPAL *", "SQ *"))
+        or any(char.isdigit() for char in item.merchant_raw)
+        for item in new_rows
+    )
+
+    trip_rows = _simulate_transactions(service, 4, "Holiday trip")
+    assert trip_rows
+    assert all(item.location in {"Manchester", "London", "Liverpool"} for item in trip_rows)
+
+    before = len(service.get_transactions())
+    normal_rows = _simulate_transactions(service, 4, "Normal week")
+    after_first = len(service.get_transactions())
+    repeated_rows = _simulate_transactions(service, 4, "Normal week")
+    after_second = len(service.get_transactions())
+    assert len(normal_rows) == 4
+    assert len(repeated_rows) == 4
+    assert after_first - before == 4
+    assert after_second - after_first == 4
+    transactions = service.get_transactions()
+    signatures = [
+        (item.timestamp, item.amount, item.merchant_raw)
+        for item in transactions
+    ]
+    assert len(signatures) == len(set(signatures))
+
+
+def test_inbox_simulation_uses_recent_unique_transaction_rows(
+    seeded_app_database,
+) -> None:
+    """Inbox simulation creates fresh timestamps and does not repeat rows."""
+    service, _ = seeded_app_database
+    fixed_now = datetime(2026, 6, 30, 12)
+    service.clock = lambda: fixed_now
+    service.clarification.clock = service.clock
+
+    first = simulate_inbox(service)
+    second = simulate_inbox(service)
+    added = first + second
+
+    assert len(added) == 10
+    earliest = fixed_now - timedelta(days=settings.SIMULATION_RECENT_DAYS)
+    assert all(earliest <= item.timestamp <= fixed_now for item in added)
+    signatures = [
+        (item.timestamp, item.amount, item.merchant_raw)
+        for item in service.get_transactions()
+    ]
+    assert len(signatures) == len(set(signatures))
+
+
+def test_not_sure_button_records_a_defer_action_and_keeps_question_open(
+    seeded_app_database,
+) -> None:
+    """Inbox Not sure lowers priority without closing the question."""
+    service, transaction_id = seeded_app_database
+    question = service.get_pending_questions()[0]
+    app = AppTest.from_file(f"{PAGE_PATH}/inbox.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Not sure").click().run(
+        timeout=30
+    )
+
+    current = next(
+        row for row in service.get_pending_questions()
+        if row["transaction_id"] == transaction_id
+    )
+    assert current["status"] == "PENDING"
+    assert current["priority"] < 0
+    assert service.get_activity_log(transaction_id)[0]["event_type"] == "NOT_SURE"
+    assert question["id"] == current["id"]
+    assert not app.exception
+
+
+def test_reset_clears_session_slider_values(
+    seeded_app_database,
+) -> None:
+    """Resetting demo data restores all three persisted slider defaults."""
+    service, _ = seeded_app_database
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(slider for slider in app.slider if slider.label == "Auto-accept threshold").set_value(
+        0.95
+    ).run(timeout=30)
+    next(slider for slider in app.slider if slider.label == "Question threshold").set_value(
+        0.4
+    ).run(timeout=30)
+    next(slider for slider in app.slider if slider.label == "Maximum questions per day").set_value(
+        8
+    ).run(timeout=30)
+    next(button for button in app.button if button.label == "Save AI behaviour").click().run(
+        timeout=30
+    )
+    next(button for button in app.button if button.label == "Reset demo data").click().run(
+        timeout=30
+    )
+    next(field for field in app.text_input if field.label == "Type RESET").set_value(
+        "RESET"
+    ).run(timeout=30)
+    next(button for button in app.button if button.label == "Confirm reset").click().run(
+        timeout=30
+    )
+
+    assert next(slider.value for slider in app.slider
+                if slider.label == "Auto-accept threshold") == settings.AUTO_ACCEPT_THRESHOLD
+    assert next(slider.value for slider in app.slider
+                if slider.label == "Question threshold") == settings.ASK_THRESHOLD
+    assert next(slider.value for slider in app.slider
+                if slider.label == "Maximum questions per day") == settings.MAX_QUESTIONS_PER_DAY
+    assert not app.exception
+
+
+def test_llm_settings_feedback_is_immediate_and_provider_errors_are_friendly(
+    seeded_app_database, monkeypatch,
+) -> None:
+    """Settings shows LLM feedback in the action run without exposing errors."""
+    from expense_ai.ai.categorisers.llm import LLMConnectionError
+    from expense_ai.ui import runtime
+
+    service, _ = seeded_app_database
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-token")
+    monkeypatch.setattr(runtime, "get_service", lambda: service)
+    monkeypatch.setattr(
+        service, "test_llm_connection",
+        lambda: (_ for _ in ()).throw(LLMConnectionError("provider internals")),
+    )
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(toggle for toggle in app.toggle if toggle.label == "Use optional LLM").set_value(
+        True
+    ).run(timeout=30)
+
+    assert any("LLM setting saved." in item.value for item in app.success)
+    next(button for button in app.button if button.label == "Test connection").click().run(
+        timeout=30
+    )
+
+    assert any(
+        "Could not reach the provider; check your key and network" in item.value
+        for item in app.error
+    )
+    assert all(
+        "provider internals" not in item.value for item in app.code
+    )
+    assert not app.exception
+
+
+def test_model_settings_explain_why_training_is_not_ready(
+    seeded_app_database,
+) -> None:
+    """Settings reports the current sample count instead of a generic failure."""
+    app = AppTest.from_file(f"{PAGE_PATH}/settings.py").run(timeout=30)
+    next(button for button in app.button if button.label == "Retrain model").click().run(
+        timeout=30
+    )
+
+    assert any(
+        "at least 10 labelled examples in at least 2 categories" in item.value
+        and "you have" in item.value
+        for item in app.info
+    )
     assert not app.exception
 
 

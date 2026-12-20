@@ -6,7 +6,11 @@ from sqlalchemy import func, insert, select, update
 from sqlalchemy.orm import Session
 from sqlalchemy.engine import Engine
 from expense_ai.models.transaction import Prediction, Transaction
-from expense_ai.storage.database import questions_table, transactions_table
+from expense_ai.storage.database import (
+    activity_log_table,
+    questions_table,
+    transactions_table,
+)
 from expense_config.settings import (AUTO_ACCEPT_THRESHOLD, ASK_THRESHOLD,
                              EXTRA_INFO_MIN_AMOUNT, MAX_QUESTIONS_PER_DAY,
                              QUESTION_TYPE_WEIGHTS)
@@ -103,7 +107,14 @@ class ClarificationEngine:
             weight = QUESTION_TYPE_WEIGHTS.get(row["question_type"], 1.0)
             row["_priority"] = weight * (1.0 - confidence) * amount
             ranked.append(row)
-        return sorted(ranked, key=lambda row: row["_priority"], reverse=True)
+        return sorted(
+            ranked,
+            key=lambda row: (
+                int(row.get("priority") or 0),
+                row["_priority"],
+            ),
+            reverse=True,
+        )
 
     def location_question(self, transaction: Transaction) -> None:
         """Create a location question for missing or unusual locations."""
@@ -198,12 +209,14 @@ class ClarificationEngine:
             ).scalar_one())
 
     def daily_answered_count(self) -> int:
-        """Count questions answered today for the Inbox progress indicator."""
+        """Count answer actions today rather than merchant-wide closed rows."""
         with Session(self.engine) as session:
             return int(session.execute(
-                select(func.count()).select_from(questions_table).where(
-                    questions_table.c.status == "ANSWERED",
-                    func.date(questions_table.c.answered_at)
+                select(func.count()).select_from(activity_log_table).where(
+                    activity_log_table.c.event_type.in_(
+                        ("CATEGORY_ANSWER", "ANSWER_ACTION")
+                    ),
+                    func.date(activity_log_table.c.created_at)
                     == self.clock().date().isoformat(),
                 )
             ).scalar_one())

@@ -1,9 +1,8 @@
 """Settings view."""
 
-from dataclasses import replace
 from datetime import timedelta
 import os
-import random
+import logging
 
 import pandas as pd
 import streamlit as st
@@ -11,6 +10,7 @@ import streamlit as st
 from expense_ai.ui.components import SAFE_CALL_FAILED, safe_call
 from expense_ai.ui.cache import invalidate_data_cache
 from expense_ai.ui.flash import flash
+from expense_ai.sources.synthetic import select_recent_unique_transactions
 from expense_config import settings as app_settings
 from expense_config.settings import (
     SIMULATION_HOLIDAY_LOCATIONS,
@@ -135,17 +135,32 @@ def _render_ai_settings(service: object) -> None:
             )
         if result is not SAFE_CALL_FAILED:
             invalidate_data_cache()
-            flash("LLM setting saved.")
+            st.success("LLM setting saved.")
     if llm_ready and st.button(
         "Test connection",
         help="Sends one minimal request and never displays or logs the API key.",
     ):
         with st.spinner("Testing the connection…"):
             result = safe_call(
-                "Testing the LLM connection", service.test_llm_connection
+                "Testing the LLM connection", _test_llm_connection, service
             )
-        if result is not SAFE_CALL_FAILED:
-            flash("Connection successful.")
+        if result is True:
+            st.success("Connection successful.")
+
+
+def _test_llm_connection(service: object) -> bool:
+    """Translate provider connectivity errors without exposing provider details."""
+    from expense_ai.ai.categorisers.llm import LLMConnectionError
+
+    try:
+        service.test_llm_connection()
+    except LLMConnectionError as error:
+        logging.getLogger(__name__).error(
+            "LLM connection check failed (%s).", type(error).__name__
+        )
+        st.error("Could not reach the provider; check your key and network.")
+        return False
+    return True
 
 
 def _render_threshold_band(
@@ -203,7 +218,7 @@ def _render_data_settings(service: object) -> None:
                 "Simulating transactions", _simulate_transactions,
                 service, count, scenario,
             )
-        if ingested is not SAFE_CALL_FAILED:
+        if ingested is not SAFE_CALL_FAILED and ingested:
             invalidate_data_cache()
             flash(f"Added {len(ingested)} synthetic transactions.")
             st.rerun()
@@ -259,14 +274,22 @@ def _simulate_transactions(
 
     now = service.clock()
     seed = int(now.timestamp()) % SIMULATION_SEED_MODULUS
+    source_scenario = {
+        "Normal week": "normal_week",
+        "New merchants": "new_merchants",
+        "Holiday trip": "holiday_trip",
+    }.get(scenario)
+    if source_scenario is None:
+        raise ValueError(f"Unknown simulation scenario: {scenario}")
     generated = list(
         SyntheticBankSource(
             seed=seed,
             months=1,
             end_date=now,
+            scenario=source_scenario,
         ).fetch_transactions()
     )
-    existing = {item.merchant_clean for item in service.get_transactions()}
+    existing = service.get_transactions()
     if scenario == "Normal week":
         earliest = now - timedelta(days=SIMULATION_RECENT_DAYS)
         candidates = [item for item in generated if item.timestamp >= earliest]
@@ -280,20 +303,17 @@ def _simulate_transactions(
             if item.location in SIMULATION_HOLIDAY_LOCATIONS
         ]
     if not candidates:
-        candidates = generated
-    if not candidates:
-        raise ValueError("The synthetic source did not return any transactions.")
-    rng = random.Random(seed)
-    selected = rng.choices(candidates, k=count)
-    transactions = [
-        replace(
-            item,
-            id=None,
-            timestamp=now - timedelta(minutes=index),
-            source="SYNTHETIC",
+        st.warning(f"Could not generate transactions for the {scenario} scenario.")
+        return []
+    transactions = select_recent_unique_transactions(
+        candidates, existing, count, now, seed
+    )
+    if len(transactions) < count:
+        st.warning(
+            f"Only {len(transactions)} unique transactions were available for "
+            f"the {scenario} scenario; no rows were added."
         )
-        for index, item in enumerate(selected)
-    ]
+        return []
     return service.ingest_all(transactions)
 
 
@@ -338,6 +358,12 @@ def _reset_confirmation(service: object, regenerate: bool) -> None:
                     if demo is SAFE_CALL_FAILED:
                         return
             st.session_state.pop("reset_confirmation", None)
+            for key in (
+                "setting_auto_threshold",
+                "setting_ask_threshold",
+                "setting_question_cap",
+            ):
+                st.session_state.pop(key, None)
             invalidate_data_cache()
             st.cache_resource.clear()
             flash(
@@ -381,14 +407,13 @@ def _render_model_settings(service: object) -> None:
         st.info("The model will train once enough labelled examples are available.")
     if st.button("Retrain model"):
         with st.spinner("Training the model…"):
-            trained = safe_call("Training the model", service.train_ml_if_ready)
-        if trained is not SAFE_CALL_FAILED:
-            if trained:
+            result = safe_call("Training the model", service.train_ml_if_ready)
+        if result is not SAFE_CALL_FAILED:
+            if result.trained:
                 invalidate_data_cache()
-                flash("Model retrained.")
+                st.success(result.reason)
             else:
-                st.info("There is not enough labelled data to train the model yet.")
-            st.rerun()
+                st.info(result.reason)
 
 
 def _render_about() -> None:

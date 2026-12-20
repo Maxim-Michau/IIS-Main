@@ -54,6 +54,32 @@ def test_synthetic_source_defaults_to_today() -> None:
     assert max(item.timestamp.date() for item in transactions) == date.today()
 
 
+def test_synthetic_scenarios_produce_unseen_merchants_and_trip_locations() -> None:
+    """Scenario generation changes merchants and locations rather than filtering."""
+    known = list(SyntheticBankSource(
+        seed=42, months=1, end_date=date(2026, 6, 30)
+    ).fetch_transactions())
+    new_merchants = list(SyntheticBankSource(
+        seed=42, months=1, end_date=date(2026, 6, 30),
+        scenario="new_merchants",
+    ).fetch_transactions())
+    holiday_trip = list(SyntheticBankSource(
+        seed=42, months=1, end_date=date(2026, 6, 30),
+        scenario="holiday_trip",
+    ).fetch_transactions())
+
+    known_merchants = {item.merchant_clean for item in known}
+    assert new_merchants
+    assert all(item.merchant_clean not in known_merchants for item in new_merchants)
+    assert any(
+        "PAYPAL *" in item.merchant_raw or "SQ *" in item.merchant_raw
+        or any(char.isdigit() for char in item.merchant_raw)
+        for item in new_merchants
+    )
+    assert holiday_trip
+    assert all(item.location in {"Manchester", "London", "Liverpool"} for item in holiday_trip)
+
+
 def test_open_banking_is_not_implemented() -> None:
     """Real bank access is deliberately disabled."""
     try:

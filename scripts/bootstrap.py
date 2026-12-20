@@ -24,9 +24,11 @@ def bootstrap() -> tuple[int, bool]:
         created = len(service.ingest_all(
             SyntheticBankSource().fetch_transactions()
         ))
-    trained = service.train_ml_if_ready()
+    training = service.train_ml_if_ready()
+    if not training.trained:
+        print(f"ML not trained: {training.reason}")
     print("Run the app with: streamlit run src/expense_ai/ui/app.py")
-    return created, trained
+    return created, training.trained
 
 
 if __name__ == "__main__":

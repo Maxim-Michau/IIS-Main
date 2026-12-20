@@ -141,17 +141,9 @@ def _render_kpis(
 ) -> None:
     """Show five current, data-backed summary metrics."""
     month = now.strftime("%Y-%m")
-    current_month = frame[frame["timestamp"].dt.strftime("%Y-%m") == month]
-    previous_month = now.replace(day=1) - timedelta(days=1)
-    previous_total = float(
-        frame.loc[
-            frame["timestamp"].dt.strftime("%Y-%m")
-            == previous_month.strftime("%Y-%m"),
-            "amount",
-        ].sum()
+    current_total, previous_total, month_delta = _month_spend_comparison(
+        frame, now
     )
-    current_total = float(current_month["amount"].sum())
-    month_delta = current_total - previous_total
     category_totals = frame.groupby("category")["amount"].sum()
     largest_category = (
         str(category_totals.idxmax()) if not category_totals.empty else "—"
@@ -174,10 +166,10 @@ def _render_kpis(
             "This month",
             format_gbp(current_total),
             delta=(
-                f"£{month_delta:+,.2f} vs last month"
+                f"{_format_signed_gbp(month_delta)} vs same days last month"
                 if previous_total else None
             ),
-            help="This month may be partial; the comparison is with the previous month.",
+            help="Compares spend through today with the same calendar days last month.",
             delta_color="inverse",
         )
     with metrics[2]:
@@ -198,6 +190,33 @@ def _render_kpis(
         if not budgets:
             if st.button("Set a budget", key="dashboard-set-budget"):
                 st.switch_page("pages/budgets.py")
+
+
+def _month_spend_comparison(
+    frame: pd.DataFrame, now: datetime
+) -> tuple[float, float, float]:
+    """Compare current-month spend with the same days of the previous month."""
+    previous_month = now.replace(day=1) - timedelta(days=1)
+    timestamps = frame["timestamp"]
+    current_mask = (
+        (timestamps.dt.year == now.year)
+        & (timestamps.dt.month == now.month)
+        & (timestamps.dt.day <= now.day)
+    )
+    previous_mask = (
+        (timestamps.dt.year == previous_month.year)
+        & (timestamps.dt.month == previous_month.month)
+        & (timestamps.dt.day <= now.day)
+    )
+    current_total = float(frame.loc[current_mask, "amount"].sum())
+    previous_total = float(frame.loc[previous_mask, "amount"].sum())
+    return current_total, previous_total, current_total - previous_total
+
+
+def _format_signed_gbp(value: float) -> str:
+    """Format a signed delta with the sign before the currency symbol."""
+    sign = "+" if value >= 0 else ""
+    return sign + format_gbp(value)
 
 
 def _render_charts(

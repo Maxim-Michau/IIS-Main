@@ -1,6 +1,7 @@
 """Merchant-grouped simulated notification inbox."""
 
 from collections import Counter, defaultdict
+from datetime import timedelta
 import pandas as pd
 import streamlit as st
 
@@ -26,6 +27,7 @@ from expense_config.settings import (
     INBOX_UNDO_SECONDS,
     MAX_CATEGORY_LENGTH,
     MAX_LOCATION_LENGTH,
+    SIMULATION_RECENT_DAYS,
     SIMULATION_SEED_MODULUS,
 )
 
@@ -56,7 +58,7 @@ def render(service: object) -> None:
         min(1.0, answered_today / service.clarification.max_questions_per_day),
         text=(
             f"{answered_today} of {service.clarification.max_questions_per_day} "
-            "questions surfaced today"
+            "answers completed today"
         ),
     )
     _render_recent_undo(service)
@@ -85,7 +87,7 @@ def render(service: object) -> None:
                     result = safe_call(
                         "Simulating transactions", _simulate_transactions, service
                     )
-                if result is not SAFE_CALL_FAILED:
+                if result is not SAFE_CALL_FAILED and result:
                     flash(f"Added {len(result)} synthetic transactions.")
                     st.rerun()
         with st.expander("How Expense AI is learning"):
@@ -240,8 +242,17 @@ def _render_merchant(
                 key=f"q-{question_id}-not-sure",
                 help="Leave the question open rather than guessing.",
             ):
-                flash("No need to guess. You can answer or snooze it later.", "info")
-                st.rerun()
+                recorded = safe_call(
+                    "Recording your response", service.mark_question_unsure,
+                    question_id,
+                )
+                if recorded:
+                    invalidate_data_cache()
+                    flash(
+                        "We'll leave this question open and show it after higher-priority questions.",
+                        "info",
+                    )
+                    st.rerun()
             with st.expander("Why am I being asked?"):
                 st.write(representative.explanation or question["prompt_text"])
                 alternatives = [
@@ -404,16 +415,34 @@ def _learning_summary(service: object) -> None:
 
 
 def _simulate_transactions(service: object) -> list[object]:
-    """Load a small deterministic synthetic batch for the caught-up state."""
+    """Load recent, unique synthetic rows for the caught-up state."""
     from expense_ai.sources.synthetic import SyntheticBankSource
+    from expense_ai.sources.synthetic import select_recent_unique_transactions
 
+    now = service.clock()
+    seed = int(now.timestamp()) % SIMULATION_SEED_MODULUS
     transactions = list(
         SyntheticBankSource(
-            seed=int(service.clock().timestamp()) % SIMULATION_SEED_MODULUS,
+            seed=seed,
             months=1,
-            end_date=service.clock(),
+            end_date=now,
+            scenario="normal_week",
         ).fetch_transactions()
     )
-    ingested = service.ingest_all(transactions[:INBOX_PAGE_SIZE])
+    earliest = now - timedelta(days=SIMULATION_RECENT_DAYS)
+    candidates = [item for item in transactions if item.timestamp >= earliest]
+    batch = select_recent_unique_transactions(
+        candidates,
+        service.get_transactions(),
+        INBOX_PAGE_SIZE,
+        now,
+        seed,
+    )
+    if len(batch) < INBOX_PAGE_SIZE:
+        st.warning(
+            "There are not enough unique recent transactions to simulate a new batch."
+        )
+        return []
+    ingested = service.ingest_all(batch)
     invalidate_data_cache()
     return ingested

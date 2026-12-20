@@ -1,10 +1,50 @@
 """Seeded synthetic bank source."""
 
 from datetime import date, datetime, timedelta
+from dataclasses import replace
 import random
-from typing import Iterable
+from typing import Iterable, Sequence
 from expense_ai.models.transaction import Transaction
 from expense_ai.sources.bank_source import BankSource
+from expense_config.settings import SIMULATION_BATCH_INTERVAL_MINUTES
+
+
+def select_recent_unique_transactions(
+    candidates: Iterable[Transaction],
+    existing: Sequence[Transaction],
+    count: int,
+    now: datetime,
+    seed: int,
+) -> list[Transaction]:
+    """Choose distinct synthetic rows with fresh timestamps and no DB duplicates."""
+    candidate_rows = list(candidates)
+    order = random.Random(seed).sample(candidate_rows, len(candidate_rows))
+    signatures = {
+        (item.timestamp, item.amount, item.merchant_raw) for item in existing
+    }
+    selected: list[Transaction] = []
+    seen_sources: set[tuple[datetime, float, str]] = set()
+    for candidate_index, item in enumerate(order):
+        source_signature = (item.timestamp, item.amount, item.merchant_raw)
+        if source_signature in signatures or source_signature in seen_sources:
+            continue
+        seen_sources.add(source_signature)
+        fresh = replace(
+            item,
+            id=None,
+            timestamp=now - timedelta(
+                minutes=candidate_index * SIMULATION_BATCH_INTERVAL_MINUTES
+            ),
+            source="SYNTHETIC",
+        )
+        signature = (fresh.timestamp, fresh.amount, fresh.merchant_raw)
+        if signature in signatures:
+            continue
+        signatures.add(signature)
+        selected.append(fresh)
+        if len(selected) == count:
+            break
+    return selected
 
 
 class SyntheticBankSource(BankSource):
@@ -15,11 +55,13 @@ class SyntheticBankSource(BankSource):
         seed: int = 2026,
         months: int = 6,
         end_date: date | datetime | None = None,
+        scenario: str = "normal_week",
     ) -> None:
-        """Initialise seeded data parameters and an optional fixed window end."""
+        """Initialise seeded data, date window, and optional scenario."""
         self.seed = seed
         self.months = months
         self.end_date = end_date
+        self.scenario = scenario
 
     def fetch_transactions(self) -> Iterable[Transaction]:
         """Generate transactions from the first month through the configured end date."""
@@ -126,4 +168,28 @@ class SyntheticBankSource(BankSource):
                 true_category="Rent & Bills", method="RULE",
                 mcc=rng.choice(mcc_options["Rent & Bills"]),
             ))
+        if self.scenario == "new_merchants":
+            names = {
+                "Groceries": ("NORTHLINE MARKET", "Northline Market"),
+                "Eating Out": ("SQ *ORBIT NOODLES", "Orbit Noodles"),
+                "Takeaways": ("PAYPAL *MEAL KIT", "Meal Kit"),
+                "Transport": ("RIDEHAIL CITY", "Ridehail City"),
+                "Subscriptions": ("PIXEL STREAM PLUS", "Pixel Stream Plus"),
+                "Shopping": ("PAYPAL *CEDAR SUPPLY", "Cedar Supply"),
+                "Entertainment": ("SQ *MOSAIC HALL", "Mosaic Hall"),
+                "Health & Fitness": ("PAYPAL *MOTION STUDIO", "Motion Studio"),
+                "Education": ("SQ *MOSAIC WORKSHOP", "Mosaic Workshop"),
+                "Rent & Bills": ("PAYPAL *MEADOW WORKSPACE", "Meadow Workspace"),
+            }
+            for index, item in enumerate(rows, start=1):
+                raw, clean = names[item.true_category]
+                suffix = f" {index:03d}"
+                item.merchant_raw = raw + suffix
+                item.merchant_clean = clean + suffix
+        elif self.scenario == "holiday_trip":
+            locations = ("Manchester", "London", "Liverpool")
+            for index, item in enumerate(rows):
+                item.location = locations[index % len(locations)]
+        elif self.scenario != "normal_week":
+            raise ValueError(f"Unknown synthetic scenario: {self.scenario}")
         return sorted(rows, key=lambda item: item.timestamp)

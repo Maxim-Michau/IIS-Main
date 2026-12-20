@@ -221,6 +221,52 @@ def test_bulk_ingestion_surfaces_only_the_daily_cap(engine) -> None:
     assert service.get_queued_question_count() == 200 - service.clarification.max_questions_per_day
 
 
+def test_daily_answer_count_counts_a_merchant_wide_action_once(engine) -> None:
+    """One merchant-wide category answer is one user action, not two closed rows."""
+    now = datetime(2026, 11, 25, 12)
+    service = AppService(
+        engine, CategorisationPipeline([]), clock=lambda: now
+    )
+    transactions = [
+        service.repository.add(Transaction(
+            None, now, 12.0, "UNKNOWN CAFE", "Unknown Cafe", "Birmingham",
+            category="Other", confidence_score=0.4,
+        ))
+        for _ in range(2)
+    ]
+    for transaction in transactions:
+        service.clarification._create_question(
+            transaction, "CATEGORY", "What category?", ["Eating Out"]
+        )
+    service.clarification.release_questions()
+
+    service.answer_question(
+        int(service.get_pending_questions()[0]["id"]), "Eating Out"
+    )
+
+    assert service.clarification.daily_answered_count() == 1
+
+
+def test_not_sure_lowers_question_priority_and_keeps_it_open(engine) -> None:
+    """Not sure records a defer action without closing the question."""
+    service = AppService(engine, CategorisationPipeline([]))
+    transaction = service.repository.add(Transaction(
+        None, datetime.now(), 12.0, "UNKNOWN", "Unknown", "Birmingham",
+        category="Other", confidence_score=0.4,
+    ))
+    service.clarification._create_question(
+        transaction, "CATEGORY", "What category?", ["Groceries"]
+    )
+    service.clarification.release_questions()
+    question_id = int(service.get_pending_questions()[0]["id"])
+
+    assert service.mark_question_unsure(question_id)
+    question = service.get_pending_questions()[0]
+    assert question["status"] == "PENDING"
+    assert question["priority"] < 0
+    assert service.get_activity_log(transaction.id)[0]["event_type"] == "NOT_SURE"
+
+
 def test_location_question_uses_merchant_history_and_targets_one_transaction(engine) -> None:
     """Unusual locations use merchant history, and answers affect only the asked row."""
     service = AppService(engine, CategorisationPipeline([]))

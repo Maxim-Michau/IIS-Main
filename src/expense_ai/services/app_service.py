@@ -1,5 +1,6 @@
 """Application facade used by the Streamlit UI."""
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import json
 import os
@@ -20,9 +21,23 @@ from expense_ai.storage.database import (
 from expense_config import settings as app_settings
 from expense_config.settings import (
     INBOX_SNOOZE_HOURS,
+    ML_MIN_CATEGORIES,
+    ML_MIN_LABELLED_EXAMPLES,
     MAX_LOCATION_LENGTH,
     MAX_NOTE_LENGTH,
+    QUESTION_NOT_SURE_PRIORITY,
 )
+
+
+@dataclass(frozen=True)
+class TrainingResult:
+    """Outcome and explanation for an optional ML training attempt."""
+
+    trained: bool
+    reason: str
+
+    def __bool__(self) -> bool:
+        return self.trained
 
 
 class AppService:
@@ -325,6 +340,12 @@ class AppService:
             persist=False,
         )
         self.set_llm_enabled(False, persist=False)
+        from expense_ai.ai.categorisers.ml import MLCategoriser
+
+        self.pipeline.categorisers = [
+            item for item in self.pipeline.categorisers
+            if not isinstance(item, MLCategoriser)
+        ]
         model_path = Path(self.model_path or MODEL_PATH)
         if model_path.exists():
             model_path.unlink()
@@ -442,7 +463,37 @@ class AppService:
                 confidence=item.confidence_score,
                 explanation=item.explanation,
             )
+        self.log_activity(
+            transaction.id,
+            "ANSWER_ACTION",
+            f"Answered {question_type.lower()} question for {merchant}.",
+        )
         return message
+
+    def mark_question_unsure(self, question_id: int) -> bool:
+        """Lower a pending question's priority and record the user's defer action."""
+        with Session(self.repository.engine) as session:
+            row = session.execute(
+                select(questions_table.c.transaction_id).where(
+                    questions_table.c.id == question_id,
+                    questions_table.c.status == "PENDING",
+                )
+            ).first()
+            if row is None:
+                return False
+            result = session.execute(questions_table.update().where(
+                questions_table.c.id == question_id,
+                questions_table.c.status == "PENDING",
+            ).values(priority=QUESTION_NOT_SURE_PRIORITY))
+            session.commit()
+        if result.rowcount:
+            self.log_activity(
+                int(row.transaction_id),
+                "NOT_SURE",
+                "Deferred this question without closing it.",
+            )
+            return True
+        return False
 
     def correct_category(
         self,
@@ -746,7 +797,7 @@ class AppService:
             "class_balance": balance,
         }
 
-    def train_ml_if_ready(self) -> bool:
+    def train_ml_if_ready(self) -> TrainingResult:
         """Train the service ML categoriser once enough labelled rows exist."""
         from expense_ai.ai.categorisers.ml import MLCategoriser
         from expense_config.settings import (
@@ -757,7 +808,7 @@ class AppService:
         )
 
         if not self.enable_ml_training:
-            return False
+            return TrainingResult(False, "ML training is disabled for this service.")
         ml = next((item for item in self.pipeline.categorisers
                    if item.__class__.__name__ == "MLCategoriser"), None)
         if ml is None:
@@ -819,10 +870,16 @@ class AppService:
         labelled_transactions = [item for item, _ in retained]
         sample_weights = [weight for _, weight in retained]
         if (
-            len(labelled_transactions) < 10
-            or len({item.category for item in labelled_transactions}) < 2
+            len(labelled_transactions) < ML_MIN_LABELLED_EXAMPLES
+            or len({item.category for item in labelled_transactions}) < ML_MIN_CATEGORIES
         ):
-            return False
+            categories = len({item.category for item in labelled_transactions})
+            return TrainingResult(
+                False,
+                f"Needs at least {ML_MIN_LABELLED_EXAMPLES} labelled examples in "
+                f"at least {ML_MIN_CATEGORIES} categories; you have "
+                f"{len(labelled_transactions)} across {categories} categories.",
+            )
         ml.train(
             [item.merchant_clean or item.merchant_raw for item in labelled_transactions],
             [item.category for item in labelled_transactions],
@@ -831,7 +888,9 @@ class AppService:
             sample_weight=sample_weights,
         )
         if not ml.is_trained():
-            return False
+            return TrainingResult(
+                False, "Training completed but the model is not available."
+            )
         if ml not in self.pipeline.categorisers:
             self.pipeline.categorisers.append(ml)
         class_balance: dict[str, int] = {}
@@ -842,4 +901,8 @@ class AppService:
             "training_set_size": str(len(labelled_transactions)),
             "training_class_balance": json.dumps(class_balance, sort_keys=True),
         })
-        return True
+        return TrainingResult(
+            True,
+            f"Trained on {len(labelled_transactions)} labelled examples across "
+            f"{len(class_balance)} categories.",
+        )

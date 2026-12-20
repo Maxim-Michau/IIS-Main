@@ -13,6 +13,42 @@ from sqlalchemy import insert
 from sqlalchemy.orm import Session
 
 
+def test_training_readiness_reports_the_reason_when_data_is_insufficient(engine):
+    service = AppService(engine, CategorisationPipeline([RuleCategoriser()]))
+
+    result = service.train_ml_if_ready()
+
+    assert result.trained is False
+    assert "at least 10 labelled examples in at least 2 categories" in result.reason
+    assert "you have 0" in result.reason
+
+
+def test_reset_removes_the_in_memory_trained_model(engine, monkeypatch, tmp_path):
+    from expense_ai.models.transaction import Prediction
+
+    model = MLCategoriser(tmp_path / "model.joblib")
+    model.model = object()
+    monkeypatch.setattr(
+        MLCategoriser,
+        "categorise",
+        lambda self, transaction: Prediction("Shopping", 0.99, "stale", "ML"),
+    )
+    service = AppService(
+        engine,
+        CategorisationPipeline([RuleCategoriser(), model]),
+        model_path=tmp_path / "model.joblib",
+    )
+
+    service.reset_demo_data()
+
+    assert not any(isinstance(item, MLCategoriser) for item in service.pipeline.categorisers)
+    saved = service.ingest(Transaction(
+        None, datetime(2026, 11, 25), 20.0, "UNKNOWN SHOP", "Unknown Shop",
+        "Birmingham",
+    ))
+    assert saved.method == "RULE"
+
+
 def test_ml_low_confidence_before_training(tmp_path) -> None:
     """An untrained model fails safely with low confidence."""
     categoriser = MLCategoriser(tmp_path / "missing.joblib")
@@ -52,7 +88,8 @@ def test_ml_training_uses_feedback_not_true_category(engine, tmp_path, monkeypat
         self.model_path = tmp_path / "feedback.joblib"
 
     monkeypatch.setattr(MLCategoriser, "train", capture_train)
-    assert service.train_ml_if_ready()
+    result = service.train_ml_if_ready()
+    assert result.trained
     assert set(captured["categories"]) == {"Groceries", "Transport"}
     assert "Never-Use-This" not in captured["categories"]
     assert set(captured["weights"]) == {4.0}
@@ -88,7 +125,8 @@ def test_single_example_category_does_not_block_training(engine, tmp_path, monke
         self.model = ("trained", object())
 
     monkeypatch.setattr(MLCategoriser, "train", capture_train)
-    assert service.train_ml_if_ready()
+    result = service.train_ml_if_ready()
+    assert result.trained
     assert len(captured["categories"]) == 10
     assert "Custom" not in captured["categories"]
     assert set(captured["weights"]) == {4.0}
@@ -112,7 +150,8 @@ def test_retrained_model_uses_user_corrected_merchant_category(engine, tmp_path)
             category="Groceries", status="CONFIRMED", method="USER",
         ))
 
-    assert service.train_ml_if_ready()
+    result = service.train_ml_if_ready()
+    assert result.trained
     model = next(
         item for item in service.pipeline.categorisers
         if isinstance(item, MLCategoriser)
